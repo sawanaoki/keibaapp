@@ -477,7 +477,13 @@ class OtoshidamaApp {
       oddsEl.append(horse.odds.toFixed(1));
       oddsEl.appendChild(el('small', '', ' 倍'));
       oddsCol.appendChild(oddsEl);
-      oddsCol.appendChild(el('span', 'horse-payout-est', `的中 ${formatYen(winEst.amount)}`));
+      oddsCol.appendChild(
+        el(
+          'span',
+          'horse-payout-est',
+          winEst.capped ? `的中 ${formatYen(winEst.amount)}（上限）` : `的中 ${formatYen(winEst.amount)}`
+        )
+      );
 
       label.appendChild(radio);
       label.appendChild(badge);
@@ -547,6 +553,9 @@ class OtoshidamaApp {
     this.dom.ticketBet.textContent = formatYen(bet);
     this.dom.ticketWinAmount.textContent = formatYen(est.amount);
     this.dom.ticketCapNote.hidden = !est.capped;
+    if (est.capped) {
+      this.dom.ticketCapNote.textContent = `※上限額（${formatYen(this.state.rules.maxPayout)}）が適用されます`;
+    }
     this.dom.ticketConsolation.textContent = formatYen(this.state.rules.consolationPrize);
     this.dom.ticketRounding.textContent = roundingLabel(this.state.rules.roundingMode);
   }
@@ -889,7 +898,7 @@ class OtoshidamaApp {
       const who = record.challenger ? `${record.challenger}さん、` : '';
       this.dom.resultSubtitle.textContent = `${who}${record.pickedGate}番${record.pickedName}が見事1着！`;
       let bd = `${formatYen(record.betAmount)} × ${record.pickedOdds.toFixed(1)}倍`;
-      if (payout.capped) bd += `（上限適用）`;
+      if (payout.capped) bd += `（上限${formatYen(this.state.rules.maxPayout)}適用）`;
       else if (payout.rawAmount !== payout.amount) bd += ` → ${roundingLabel(this.state.rules.roundingMode)}`;
       this.dom.resultBreakdown.textContent = bd;
     } else {

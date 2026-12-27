@@ -127,7 +127,7 @@ export const PRESETS = [
 export const DEFAULT_RULES = {
   defaultBet: 1000,
   consolationPrize: 500,
-  maxPayout: 0,
+  maxPayout: 5000,
   roundingMode: 'ceil100',
   lockBet: false,
 };
@@ -232,12 +232,12 @@ export function calculatePayout({
   let amount = applyRounding(rawAmount, roundingMode);
   let capped = false;
 
+  if (amount < safeConsolation) {
+    amount = safeConsolation;
+  }
   if (safeMax > 0 && amount > safeMax) {
     amount = safeMax;
     capped = true;
-  }
-  if (amount < safeConsolation) {
-    amount = safeConsolation;
   }
 
   return {

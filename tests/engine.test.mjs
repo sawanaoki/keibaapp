@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_RULES,
   PRESETS,
   computeWinProbabilities,
   computePopularityRanks,
@@ -170,6 +171,21 @@ test('calculatePayout handles win/loss, rounding modes, max cap, and consolation
   assert.deepEqual(
     calculatePayout({ betAmount: 1000, odds: 5.0, won: false, consolationPrize: 0, maxPayout: 0 }),
     { amount: 0, rawAmount: 0, capped: false, isConsolation: false }
+  );
+  // default maxPayout is 5000 yen
+  assert.equal(DEFAULT_RULES.maxPayout, 5000);
+  assert.deepEqual(
+    calculatePayout({ betAmount: 1000, odds: 24.0, won: true, ...DEFAULT_RULES }),
+    { amount: 5000, rawAmount: 24000, capped: true, isConsolation: false }
+  );
+  assert.deepEqual(
+    calculatePayout({ betAmount: 5000, odds: 2.2, won: true, ...DEFAULT_RULES }),
+    { amount: 5000, rawAmount: 11000, capped: true, isConsolation: false }
+  );
+  // maxPayout strictly wins over consolationPrize if consolation exceeds maxPayout
+  assert.deepEqual(
+    calculatePayout({ betAmount: 1000, odds: 2.0, won: true, consolationPrize: 6000, maxPayout: 5000 }),
+    { amount: 5000, rawAmount: 2000, capped: true, isConsolation: false }
   );
 });
 
