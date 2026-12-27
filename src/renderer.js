@@ -1,0 +1,787 @@
+/**
+ * お年玉ダービー - High-DPI Canvas Track Renderer
+ * Crisp emerald turf, Mt. Fuji sunrise backdrop, 紅白幕 grandstand, furlong poles,
+ * opening starting gates, iconic ゴール板, animated vector horses & jockeys.
+ */
+
+import { RACE_DISTANCE_METERS, getCoatColor, getWakuColor } from './engine.js';
+
+const WORLD_LENGTH = 3000; // px from start line (progress=0) to finish line (progress=1)
+const START_X = 240;
+const FINISH_X = START_X + WORLD_LENGTH;
+
+export class RaceRenderer {
+  constructor(canvas, options = {}) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.width = 800;
+    this.height = 360;
+    this.dpr = 1;
+    this.particles = [];
+    this.theme = options.theme || 'light';
+    this.cameraX = 0;
+    this.lastRenderArgs = null;
+    this.reducedMotionQuery =
+      typeof window !== 'undefined' && window.matchMedia
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+
+    this.resize();
+    if (typeof ResizeObserver !== 'undefined') {
+      this.ro = new ResizeObserver(() => {
+        this.resize();
+        this.redrawLast();
+      });
+      this.ro.observe(canvas);
+    }
+  }
+
+  destroy() {
+    if (this.ro) {
+      this.ro.disconnect();
+      this.ro = null;
+    }
+  }
+
+  isReducedMotion() {
+    return Boolean(this.reducedMotionQuery && this.reducedMotionQuery.matches);
+  }
+
+  setTheme(theme) {
+    this.theme = theme === 'dark' ? 'dark' : 'light';
+    this.redrawLast();
+  }
+
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.width = Math.max(300, Math.round(rect.width));
+    this.height = Math.max(220, Math.round(rect.height));
+    this.canvas.width = Math.round(this.width * this.dpr);
+    this.canvas.height = Math.round(this.height * this.dpr);
+  }
+
+  redrawLast() {
+    if (!this.lastRenderArgs) return;
+    if (this.lastRenderArgs.mode === 'pre') {
+      this.renderPreRace(this.lastRenderArgs.horses, this.lastRenderArgs.pickedHorseId);
+    } else if (this.lastRenderArgs.mode === 'snapshot') {
+      this.renderSnapshot(this.lastRenderArgs.sim, this.lastRenderArgs.snapshot);
+    }
+  }
+
+  clearParticles() {
+    this.particles = [];
+  }
+
+  getLayout(horseCount) {
+    const count = Math.max(2, Math.min(8, horseCount || 6));
+    const skyH = Math.round(this.height * 0.25);
+    const standH = Math.round(this.height * 0.13);
+    const turfTop = skyH + standH;
+    const turfBottom = this.height - 20;
+    const turfH = Math.max(120, turfBottom - turfTop);
+    const laneH = turfH / count;
+    return { skyH, standH, turfTop, turfBottom, turfH, laneH, count };
+  }
+
+  computePalette() {
+    const dark = this.theme === 'dark';
+    return {
+      skyTop: dark ? '#243B55' : '#9ED0EC',
+      skyMid: dark ? '#4B6680' : '#DCEEF7',
+      skyHorizon: dark ? '#A46A56' : '#FBEEDB',
+      sun: dark ? '#F6B966' : '#FFF4C4',
+      sunGlow: dark ? 'rgba(246, 185, 102, 0.28)' : 'rgba(255, 224, 130, 0.48)',
+      fuji: dark ? '#40536E' : '#6483A1',
+      fujiSnow: dark ? '#E2E8F0' : '#FFFFFF',
+      cloud: dark ? 'rgba(255,244,230,0.18)' : 'rgba(255,255,255,0.78)',
+      standBg: dark ? '#2A2F2D' : '#F2ECE1',
+      standRoof: dark ? '#183C2B' : '#14452F',
+      standShadow: dark ? '#1D2220' : '#D9D0C0',
+      crowdColors: ['#D32F2F', '#1565C0', '#FBC02D', '#2E7D32', '#EF6C00', '#FFFFFF', '#7E57C2'],
+      turfA: dark ? '#175437' : '#1D6B44',
+      turfB: dark ? '#1C6240' : '#247B50',
+      laneLine: 'rgba(255, 255, 255, 0.20)',
+      rail: '#FFFFFF',
+      railPost: dark ? '#CBD5E1' : '#E2E8F0',
+      apron: dark ? '#123A27' : '#14452F',
+      gold: '#F5C443',
+      vermilion: '#C62828',
+    };
+  }
+
+  renderPreRace(horses, pickedHorseId) {
+    this.lastRenderArgs = { mode: 'pre', horses, pickedHorseId };
+    this.clearParticles();
+    const safeHorses = Array.isArray(horses) && horses.length > 0 ? horses : [];
+    this.cameraX = 0;
+
+    const states = safeHorses.map((h, idx) => ({
+      id: h.id,
+      gate: Number(h.gate) || idx + 1,
+      name: h.name,
+      odds: h.odds,
+      style: h.style,
+      coat: h.coat,
+      progress: 0,
+      speed: 0,
+      surging: false,
+      finished: false,
+      liveRank: idx + 1,
+    }));
+
+    this.drawScene({
+      time: 0,
+      states,
+      pickedHorseId,
+      gateOpenFactor: 0,
+      leaderProgress: 0,
+      cameraX: 0,
+      showPreBanner: true,
+    });
+  }
+
+  renderSnapshot(sim, snapshot) {
+    this.lastRenderArgs = { mode: 'snapshot', sim, snapshot };
+    const leaderP = snapshot.leaderProgress;
+    const leaderWorldX = START_X + leaderP * WORLD_LENGTH;
+
+    // Keep leader near ~64% of viewport on desktop, ~60% on narrow screens; clamp cleanly to finish line
+    const anchorRatio = this.width < 520 ? 0.58 : 0.65;
+    const maxCamera = FINISH_X + Math.min(200, this.width * 0.22) - this.width;
+    let targetCam = leaderWorldX - this.width * anchorRatio;
+
+    // Frame start nicely at t=0
+    targetCam = Math.max(0, Math.min(Math.max(0, maxCamera), targetCam));
+
+    // Gently pull camera back slightly if picked horse is close behind leader
+    const pickedState = snapshot.states.find((s) => s.id === sim.pickedHorseId);
+    if (pickedState && snapshot.phase === 'racing') {
+      const pickedX = START_X + pickedState.progress * WORLD_LENGTH;
+      const desiredMin = pickedX - this.width * 0.22;
+      if (targetCam > desiredMin && leaderWorldX - desiredMin < this.width * 0.90) {
+        targetCam = Math.max(0, desiredMin);
+      }
+    }
+
+    if (snapshot.time <= 0.05) {
+      this.cameraX = targetCam;
+    } else {
+      const alpha = this.isReducedMotion() ? 0.22 : 0.16;
+      this.cameraX += (targetCam - this.cameraX) * alpha;
+    }
+
+    const gateOpenFactor = Math.min(1, snapshot.time / 0.45);
+
+    // Emit turf particles behind hooves when moving
+    if (snapshot.phase === 'racing' && !this.isReducedMotion()) {
+      const layout = this.getLayout(snapshot.states.length);
+      for (let i = 0; i < snapshot.states.length; i++) {
+        const s = snapshot.states[i];
+        if (s.speed > 0.03 && Math.random() < (s.surging ? 0.55 : 0.28)) {
+          const wx = START_X + s.progress * WORLD_LENGTH - 24;
+          const wy = layout.turfTop + (i + 0.68) * layout.laneH + (Math.random() - 0.5) * 6;
+          this.particles.push({
+            x: wx,
+            y: wy,
+            vx: -(40 + Math.random() * 70),
+            vy: -(18 + Math.random() * 34),
+            life: 0,
+            maxLife: 0.35 + Math.random() * 0.25,
+            size: s.surging ? 3.2 : 2.3,
+            color: s.surging && Math.random() < 0.35 ? '#F5C443' : '#523A24',
+          });
+        }
+      }
+    }
+
+    // Update existing particles
+    const nextParticles = [];
+    for (const p of this.particles) {
+      p.life += 0.016;
+      if (p.life < p.maxLife) {
+        p.x += p.vx * 0.016;
+        p.y += p.vy * 0.016;
+        p.vy += 120 * 0.016;
+        nextParticles.push(p);
+      }
+    }
+    this.particles = nextParticles.slice(-140);
+
+    this.drawScene({
+      time: snapshot.time,
+      states: snapshot.states,
+      pickedHorseId: sim.pickedHorseId,
+      gateOpenFactor,
+      leaderProgress: leaderP,
+      cameraX: this.cameraX,
+      showPreBanner: false,
+      winnerCrossed: snapshot.winnerCrossed,
+    });
+  }
+
+  drawScene({
+    time,
+    states,
+    pickedHorseId,
+    gateOpenFactor,
+    cameraX,
+    winnerCrossed = false,
+  }) {
+    const ctx = this.ctx;
+    const w = this.width;
+    const h = this.height;
+    const palette = this.computePalette();
+    const layout = this.getLayout(states.length);
+    const reduced = this.isReducedMotion();
+
+    ctx.save();
+    ctx.scale(this.dpr, this.dpr);
+
+    // 1. Sky Gradient with 初日の出 glow
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, layout.skyH + 14);
+    skyGrad.addColorStop(0, palette.skyTop);
+    skyGrad.addColorStop(0.65, palette.skyMid);
+    skyGrad.addColorStop(1, palette.skyHorizon);
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, w, layout.skyH + 16);
+
+    // Subtle rising sun
+    const sunX = w * 0.78 - (reduced ? 0 : cameraX * 0.015);
+    const sunY = layout.skyH * 0.76;
+    const sunGlow = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, layout.skyH * 0.9);
+    sunGlow.addColorStop(0, palette.sunGlow);
+    sunGlow.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sunGlow;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, layout.skyH * 0.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = palette.sun;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, Math.max(16, layout.skyH * 0.23), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Soft parallax clouds
+    ctx.fillStyle = palette.cloud;
+    const cloudOffset = reduced ? 0 : cameraX * 0.04;
+    for (let i = 0; i < 4; i++) {
+      const cx = ((i * 290 + 110 - cloudOffset) % (w + 260) + (w + 260)) % (w + 260) - 130;
+      const cy = 18 + (i % 2) * 20;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 42, 11, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 22, cy - 5, 26, 10, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx - 22, cy + 2, 24, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Iconic Mt. Fuji Silhouette (parallax)
+    const fujiX = w * 0.56 - (reduced ? 0 : cameraX * 0.06);
+    const fujiBaseY = layout.skyH + 6;
+    const fujiH = Math.max(46, layout.skyH * 0.86);
+    const fujiHalfW = fujiH * 1.9;
+    ctx.fillStyle = palette.fuji;
+    ctx.beginPath();
+    ctx.moveTo(fujiX - fujiHalfW, fujiBaseY);
+    ctx.quadraticCurveTo(fujiX - fujiHalfW * 0.35, fujiBaseY - fujiH * 0.35, fujiX - fujiHalfW * 0.14, fujiBaseY - fujiH);
+    ctx.lineTo(fujiX + fujiHalfW * 0.14, fujiBaseY - fujiH);
+    ctx.quadraticCurveTo(fujiX + fujiHalfW * 0.35, fujiBaseY - fujiH * 0.35, fujiX + fujiHalfW, fujiBaseY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Snow cap
+    ctx.fillStyle = palette.fujiSnow;
+    ctx.beginPath();
+    ctx.moveTo(fujiX - fujiHalfW * 0.14, fujiBaseY - fujiH);
+    ctx.lineTo(fujiX + fujiHalfW * 0.14, fujiBaseY - fujiH);
+    ctx.lineTo(fujiX + fujiHalfW * 0.34, fujiBaseY - fujiH * 0.62);
+    ctx.lineTo(fujiX + fujiHalfW * 0.15, fujiBaseY - fujiH * 0.69);
+    ctx.lineTo(fujiX, fujiBaseY - fujiH * 0.58);
+    ctx.lineTo(fujiX - fujiHalfW * 0.15, fujiBaseY - fujiH * 0.69);
+    ctx.lineTo(fujiX - fujiHalfW * 0.34, fujiBaseY - fujiH * 0.62);
+    ctx.closePath();
+    ctx.fill();
+
+    // 2. Grandstand with festive New Year 紅白幕
+    const standY = layout.skyH;
+    const standH = layout.standH;
+    ctx.fillStyle = palette.standBg;
+    ctx.fillRect(0, standY, w, standH);
+
+    // Roof eaves
+    ctx.fillStyle = palette.standRoof;
+    ctx.fillRect(0, standY - 5, w, 12);
+    ctx.fillStyle = palette.gold;
+    ctx.fillRect(0, standY + 7, w, 2);
+
+    // Scrolling grandstand columns & crowd silhouettes
+    const bayW = 90;
+    const standScroll = reduced ? 0 : cameraX * 0.42;
+    const firstBay = Math.floor(standScroll / bayW) - 1;
+    const lastBay = firstBay + Math.ceil(w / bayW) + 3;
+
+    for (let b = firstBay; b <= lastBay; b++) {
+      const bx = b * bayW - standScroll;
+      ctx.fillStyle = palette.standShadow;
+      ctx.fillRect(bx, standY + 9, 4, standH - 9);
+
+      // Stylized cheerful crowd dots
+      const seed = Math.abs(b * 37);
+      for (let c = 0; c < 6; c++) {
+        const dotX = bx + 12 + c * 12;
+        const dotY = standY + standH * 0.48 + ((seed + c * 11) % 7) - 3;
+        const col = palette.crowdColors[(seed + c * 3) % palette.crowdColors.length];
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.68;
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, 3.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Festive 紅白幕 (Red & White New Year Bunting) along lower grandstand wall
+    const curtainH = Math.max(10, Math.round(standH * 0.28));
+    const curtainY = standY + standH - curtainH;
+    const stripeW = 24;
+    const firstStripe = Math.floor(standScroll / stripeW) - 1;
+    const lastStripe = firstStripe + Math.ceil(w / stripeW) + 3;
+    for (let s = firstStripe; s <= lastStripe; s++) {
+      const sx = s * stripeW - standScroll;
+      ctx.fillStyle = Math.abs(s) % 2 === 0 ? '#C62828' : '#FFFFFF';
+      ctx.fillRect(sx, curtainY, stripeW, curtainH);
+    }
+    ctx.fillStyle = palette.gold;
+    ctx.fillRect(0, curtainY, w, 2);
+
+    // Golden festive banner in center-ish grandstand area
+    const bannerX = 480 - standScroll;
+    if (bannerX > -260 && bannerX < w + 60) {
+      ctx.fillStyle = '#14452F';
+      ctx.fillRect(bannerX, standY + 12, 220, Math.max(18, standH * 0.42));
+      ctx.strokeStyle = palette.gold;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(bannerX, standY + 12, 220, Math.max(18, standH * 0.42));
+      ctx.fillStyle = '#FCE69B';
+      ctx.font = 'bold 12px "Hiragino Mincho ProN", "Yu Mincho", serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('祝・お年玉ダービー', bannerX + 110, standY + 12 + Math.max(18, standH * 0.42) / 2);
+    }
+
+    // 3. Turf stripes (world space)
+    ctx.fillStyle = palette.turfA;
+    ctx.fillRect(0, layout.turfTop, w, layout.turfH);
+
+    const mowerW = 75;
+    const firstMow = Math.floor(cameraX / mowerW) - 1;
+    const lastMow = firstMow + Math.ceil(w / mowerW) + 2;
+    ctx.fillStyle = palette.turfB;
+    for (let m = firstMow; m <= lastMow; m++) {
+      if (Math.abs(m) % 2 === 0) {
+        ctx.fillRect(m * mowerW - cameraX, layout.turfTop, mowerW, layout.turfH);
+      }
+    }
+
+    // Highlight lane of the player's picked horse
+    const pickedLaneIdx = states.findIndex((s) => s.id === pickedHorseId);
+    if (pickedLaneIdx >= 0) {
+      const ly = layout.turfTop + pickedLaneIdx * layout.laneH;
+      const glowGrad = ctx.createLinearGradient(0, ly, 0, ly + layout.laneH);
+      glowGrad.addColorStop(0, 'rgba(245, 196, 67, 0.24)');
+      glowGrad.addColorStop(0.5, 'rgba(245, 196, 67, 0.12)');
+      glowGrad.addColorStop(1, 'rgba(245, 196, 67, 0.24)');
+      ctx.fillStyle = glowGrad;
+      ctx.fillRect(0, ly, w, layout.laneH);
+    }
+
+    // Lane dividers
+    ctx.strokeStyle = palette.laneLine;
+    ctx.lineWidth = 1;
+    for (let i = 1; i < layout.count; i++) {
+      const y = layout.turfTop + i * layout.laneH;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    // Outer white rail (top of turf)
+    ctx.fillStyle = palette.rail;
+    ctx.fillRect(0, layout.turfTop - 4, w, 4);
+    const postSpacing = 60;
+    const firstPost = Math.floor(cameraX / postSpacing) - 1;
+    const lastPost = firstPost + Math.ceil(w / postSpacing) + 2;
+    ctx.fillStyle = palette.railPost;
+    for (let p = firstPost; p <= lastPost; p++) {
+      ctx.fillRect(p * postSpacing - cameraX, layout.turfTop - 10, 3, 10);
+    }
+
+    // Red-and-white Furlong distance poles (remaining meters)
+    const markers = [1200, 1000, 800, 600, 400, 200];
+    for (const meters of markers) {
+      const p = 1 - meters / RACE_DISTANCE_METERS;
+      const sx = START_X + p * WORLD_LENGTH - cameraX;
+      if (sx < -40 || sx > w + 40) continue;
+
+      // Subtle vertical turf tick
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 6]);
+      ctx.beginPath();
+      ctx.moveTo(sx, layout.turfTop);
+      ctx.lineTo(sx, layout.turfBottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Furlong pole
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(sx - 2, layout.turfTop - 26, 4, 24);
+      ctx.fillStyle = '#C62828';
+      ctx.beginPath();
+      ctx.arc(sx, layout.turfTop - 28, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Distance badge
+      ctx.fillStyle = 'rgba(20, 69, 47, 0.90)';
+      ctx.fillRect(sx - 22, layout.turfTop - 47, 44, 16);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${meters}m`, sx, layout.turfTop - 39);
+    }
+
+    // Starting line & Gate structure at START_X
+    const startSX = START_X - cameraX;
+    if (startSX > -160 && startSX < w + 120) {
+      // Starting line
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillRect(startSX - 1, layout.turfTop, 2, layout.turfH);
+
+      // Gate box frames behind horses
+      for (let i = 0; i < states.length; i++) {
+        const y = layout.turfTop + i * layout.laneH;
+        const gateW = 54;
+        const gx = startSX - gateW - 4;
+        const waku = getWakuColor(states[i].gate);
+
+        ctx.fillStyle = 'rgba(30, 34, 38, 0.65)';
+        ctx.fillRect(gx, y + 3, gateW, layout.laneH - 6);
+        ctx.strokeStyle = '#E5E7EB';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(gx, y + 3, gateW, layout.laneH - 6);
+
+        // Waku color number plate at top back
+        ctx.fillStyle = waku.bg;
+        ctx.fillRect(gx + 3, y + 5, 16, Math.min(14, layout.laneH - 10));
+        ctx.fillStyle = waku.text;
+        ctx.font = 'bold 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(states[i].gate), gx + 11, y + 5 + Math.min(14, layout.laneH - 10) / 2);
+
+        // Swinging front doors
+        const doorLen = (layout.laneH - 6) * 0.45 * (1 - gateOpenFactor * 0.85);
+        ctx.strokeStyle = '#F3F4F6';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(gx + gateW, y + 3);
+        ctx.lineTo(gx + gateW + gateOpenFactor * 14, y + 3 + doorLen);
+        ctx.moveTo(gx + gateW, y + layout.laneH - 3);
+        ctx.lineTo(gx + gateW + gateOpenFactor * 14, y + layout.laneH - 3 - doorLen);
+        ctx.stroke();
+      }
+    }
+
+    // Finish line & iconic ゴール板 at FINISH_X
+    const finishSX = FINISH_X - cameraX;
+    if (finishSX > -80 && finishSX < w + 80) {
+      // Crisp checkered turf strip
+      const sq = Math.max(6, Math.round(layout.turfH / 20));
+      for (let row = 0; row * sq < layout.turfH; row++) {
+        ctx.fillStyle = row % 2 === 0 ? '#FFFFFF' : '#C62828';
+        ctx.fillRect(finishSX - 3, layout.turfTop + row * sq, 3, sq);
+        ctx.fillStyle = row % 2 === 0 ? '#C62828' : '#FFFFFF';
+        ctx.fillRect(finishSX, layout.turfTop + row * sq, 3, sq);
+      }
+
+      // Finish board pole (above top rail)
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(finishSX - 3, layout.turfTop - 52, 6, 52);
+      // Iconic red diamond/board at top
+      ctx.save();
+      ctx.translate(finishSX, layout.turfTop - 58);
+      ctx.fillStyle = winnerCrossed ? '#F5C443' : '#C62828';
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = winnerCrossed ? '#1C1E21' : '#FFFFFF';
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('GOAL', 0, 0.5);
+      ctx.restore();
+    }
+
+    // 4. Particles (behind horses)
+    for (const p of this.particles) {
+      const px = p.x - cameraX;
+      if (px < -10 || px > w + 10) continue;
+      const alpha = Math.max(0, 1 - p.life / p.maxLife);
+      ctx.globalAlpha = alpha * 0.72;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(px, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 5. Horses & Jockeys (top to bottom by lane)
+    for (let i = 0; i < states.length; i++) {
+      const s = states[i];
+      const worldX = START_X + s.progress * WORLD_LENGTH;
+      const sx = worldX - cameraX;
+      const cy = layout.turfTop + (i + 0.56) * layout.laneH;
+      const isPicked = s.id === pickedHorseId;
+      const scale = Math.max(0.68, Math.min(1.06, layout.laneH / 40));
+
+      // Speed streak lines when surging in final stretch
+      if (s.surging && !reduced) {
+        ctx.save();
+        ctx.strokeStyle = isPicked ? 'rgba(245, 196, 67, 0.85)' : 'rgba(255, 255, 255, 0.55)';
+        ctx.lineWidth = isPicked ? 2.4 : 1.6;
+        for (let l = 0; l < 3; l++) {
+          const ly = cy - 10 + l * 8;
+          const len = 18 + ((time * 120 + l * 13 + i * 7) % 18);
+          ctx.beginPath();
+          ctx.moveTo(sx - 28 * scale, ly);
+          ctx.lineTo(sx - 28 * scale - len, ly);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      this.drawHorseAndJockey(ctx, sx, cy, scale, s, time, isPicked, reduced);
+    }
+
+    // 6. Lower apron / inner rail
+    ctx.fillStyle = palette.rail;
+    ctx.fillRect(0, layout.turfBottom, w, 4);
+    ctx.fillStyle = palette.apron;
+    ctx.fillRect(0, layout.turfBottom + 4, w, h - (layout.turfBottom + 4));
+
+    // Tiny subtle finish-line guide label on apron when visible
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.font = '11px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('東京芝1600m（特設コース）', 12, layout.turfBottom + 12);
+
+    ctx.restore();
+  }
+
+  drawHorseAndJockey(ctx, x, y, scale, state, time, isPicked, reduced) {
+    const coat = getCoatColor(state.coat);
+    const waku = getWakuColor(state.gate);
+    const isMoving = state.speed > 0.015;
+    const gallopSpeed = 14 + state.speed * 110;
+    const phase = reduced ? 0 : time * gallopSpeed + state.gate * 1.1;
+    const bob = isMoving && !reduced ? Math.sin(phase) * 2.2 : 0;
+    const stretch = isMoving && !reduced ? Math.cos(phase) * 0.65 : 0;
+
+    ctx.save();
+    ctx.translate(x, y + bob);
+    ctx.scale(scale, scale);
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(-2, 13 - bob * 0.6, 20, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Picked horse golden highlight halo
+    if (isPicked) {
+      ctx.strokeStyle = 'rgba(245, 196, 67, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(-2, 13 - bob * 0.6, 24, 6.2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Back legs (darker shadow)
+    const legAngle = (offset) => (isMoving && !reduced ? Math.sin(phase + offset) * 0.58 : 0.05 * Math.sin(offset));
+    this.drawLeg(ctx, -12, 4, legAngle(0.0), coat.shadow, 1.0);
+    this.drawLeg(ctx, 8, 4, legAngle(Math.PI * 0.85), coat.shadow, 1.0);
+
+    // Streaming tail
+    const tailWag = isMoving && !reduced ? Math.sin(phase * 0.7) * 3 : 0;
+    ctx.fillStyle = coat.mane;
+    ctx.beginPath();
+    ctx.moveTo(-18, -3);
+    ctx.quadraticCurveTo(-29, -4 + tailWag, -34, 4 + tailWag * 0.6);
+    ctx.quadraticCurveTo(-26, 4 + tailWag * 0.3, -17, 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // Torso
+    ctx.fillStyle = coat.body;
+    ctx.beginPath();
+    ctx.ellipse(-2, -1, 18, 8.2, -0.05 + stretch * 0.04, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle rump/shoulder highlight
+    ctx.fillStyle = coat.highlight;
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.ellipse(-4, -4, 12, 3.2, -0.04, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Front legs
+    this.drawLeg(ctx, -9, 5, legAngle(Math.PI * 0.45), coat.body, 1.05);
+    this.drawLeg(ctx, 11, 5, legAngle(Math.PI * 1.3), coat.body, 1.05);
+
+    // Neck & head
+    const headPitch = isMoving && !reduced ? Math.sin(phase - 0.8) * 1.8 : 0;
+    ctx.fillStyle = coat.body;
+    ctx.beginPath();
+    ctx.moveTo(10, -4);
+    ctx.lineTo(22, -14 + headPitch);
+    ctx.lineTo(27, -10 + headPitch);
+    ctx.lineTo(15, 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mane
+    ctx.fillStyle = coat.mane;
+    ctx.beginPath();
+    ctx.moveTo(10, -6);
+    ctx.lineTo(21, -15 + headPitch);
+    ctx.lineTo(19, -11 + headPitch);
+    ctx.lineTo(9, -3);
+    ctx.closePath();
+    ctx.fill();
+
+    // Head snout
+    ctx.fillStyle = coat.body;
+    ctx.beginPath();
+    ctx.ellipse(26, -11 + headPitch, 6.2, 3.8, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Ear
+    ctx.fillStyle = coat.shadow;
+    ctx.beginPath();
+    ctx.moveTo(21, -15 + headPitch);
+    ctx.lineTo(23, -20 + headPitch);
+    ctx.lineTo(25, -14 + headPitch);
+    ctx.closePath();
+    ctx.fill();
+
+    // White saddlecloth with gate number
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#374151';
+    ctx.lineWidth = 0.7;
+    ctx.fillRect(-10, -7, 13, 10);
+    ctx.strokeRect(-10, -7, 13, 10);
+    ctx.fillStyle = '#1C1E21';
+    ctx.font = 'bold 8px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(state.gate), -3.5, -1.8);
+
+    // Jockey silks (leaning forward)
+    ctx.save();
+    ctx.translate(1, -12);
+    // Boots/stirrup
+    ctx.strokeStyle = '#1C1E21';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, 2);
+    ctx.lineTo(-4, 7);
+    ctx.stroke();
+
+    // Torso silks in Waku color
+    ctx.fillStyle = waku.bg;
+    ctx.strokeStyle = waku.border;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.ellipse(1, -2, 6.2, 4.4, -0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Arms reaching toward reins
+    ctx.strokeStyle = waku.silkStripe;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(4, -3);
+    ctx.lineTo(13, -1 + headPitch * 0.5);
+    ctx.stroke();
+
+    // Helmet in authentic JRA Waku cap color
+    ctx.fillStyle = waku.bg;
+    ctx.strokeStyle = waku.border;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(6.5, -8.5, 4.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Visor
+    ctx.beginPath();
+    ctx.moveTo(9, -9.5);
+    ctx.lineTo(13, -8.5);
+    ctx.strokeStyle = waku.border;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+
+    // Reins line
+    ctx.strokeStyle = 'rgba(30, 30, 36, 0.6)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(14, -13);
+    ctx.lineTo(29, -9 + headPitch);
+    ctx.stroke();
+
+    // Name tag above horse (compact badge)
+    if (isPicked) {
+      const label = '★ 本命';
+      ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+      const tw = ctx.measureText(label).width + 10;
+      const bx = -tw / 2 + 2;
+      const by = -38;
+      ctx.fillStyle = '#F5C443';
+      ctx.strokeStyle = '#7A4F01';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw, 14, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#1C1E21';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx + tw / 2, by + 7.2);
+    }
+
+    ctx.restore();
+  }
+
+  drawLeg(ctx, ox, oy, angle, color, widthScale) {
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.rotate(angle);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(-2 * widthScale, 0, 4 * widthScale, 11, 2);
+    ctx.fill();
+    // Hoof
+    ctx.fillStyle = '#1A1816';
+    ctx.fillRect(-2 * widthScale, 9.5, 4.2 * widthScale, 2.5);
+    ctx.restore();
+  }
+}

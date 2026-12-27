@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>お年玉ダービー — 単勝予想＆カスタム競馬ゲーム</title>
+  <meta name="description" content="馬の名前・オッズ・脚質を自由に設定して単勝勝負！家族や子どもと盛り上がれるお年玉競馬ゲーム「お年玉ダービー」。">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23c62828' stroke='%23f5c443' stroke-width='4'/%3E%3Ctext x='32' y='43' font-size='34' text-anchor='middle' fill='%23fffdf5' font-family='serif' font-weight='bold'%3E%E7%A5%9D%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand-group">
+        <span class="brand-emblem" aria-hidden="true">祝</span>
+        <div>
+          <h1 class="brand-title">お年玉ダービー</h1>
+          <p class="brand-subtitle">新春特設・芝1600m 単勝勝負</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <span id="round-badge" class="round-badge" aria-live="polite">第1R</span>
+        <button id="sound-toggle-btn" type="button" class="btn btn-quiet" aria-label="サウンド切替">
+          <span aria-hidden="true" id="sound-icon">🔊</span>
+          <span id="sound-label">音 ON</span>
+        </button>
+        <button id="open-settings-btn" type="button" class="btn btn-secondary">
+          <span aria-hidden="true">⚙</span>
+          馬・オッズ設定
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-main">
+    <!-- Race Stage -->
+    <section class="race-stage card" aria-label="レース実況ステージ">
+      <div class="stage-topbar">
+        <div class="distance-group">
+          <span id="race-status-tag" class="status-tag status-pre">ゲート待機</span>
+          <span id="distance-readout" class="distance-readout">残り <strong>1600</strong>m</span>
+        </div>
+
+        <div id="minimap" class="minimap" aria-label="各馬の位置ミニマップ"></div>
+      </div>
+
+      <div class="commentary-bar" role="status" aria-live="polite">
+        <span class="commentary-label">実況</span>
+        <p id="commentary-text" class="commentary-text">お好みの馬を選んで、お年玉単勝勝負！</p>
+      </div>
+
+      <div class="canvas-shell">
+        <canvas id="race-canvas" aria-label="お年玉ダービー レースコースアニメーション"></canvas>
+      </div>
+
+      <div class="stage-controls" id="race-controls" hidden>
+        <div class="speed-group" role="group" aria-label="再生速度">
+          <button type="button" class="btn-chip speed-btn is-active" data-speed="1">1x</button>
+          <button type="button" class="btn-chip speed-btn" data-speed="1.5">1.5x</button>
+          <button type="button" class="btn-chip speed-btn" data-speed="2">2x</button>
+        </div>
+        <div class="playback-actions">
+          <button id="pause-btn" type="button" class="btn btn-quiet">一時停止</button>
+          <button id="skip-to-result-btn" type="button" class="btn btn-secondary">結果を見る</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Play Area: Race Card + Betting Slip -->
+    <div class="play-grid">
+      <section class="card racecard-section" aria-labelledby="racecard-heading">
+        <div class="section-head">
+          <h2 id="racecard-heading" class="section-title">出馬表（単勝オッズ）</h2>
+          <span id="runner-count-note" class="section-meta">6頭立て</span>
+        </div>
+
+        <form id="bet-form" novalidate>
+          <fieldset class="horse-fieldset">
+            <legend class="visually-hidden">単勝で応援する馬を選択</legend>
+            <div id="horse-list" class="horse-list"></div>
+          </fieldset>
+        </form>
+      </section>
+
+      <aside class="card slip-section" aria-labelledby="slip-heading">
+        <div class="section-head">
+          <h2 id="slip-heading" class="section-title">勝馬投票券・発走</h2>
+          <span id="lock-indicator" class="section-meta" hidden>金額ロック中</span>
+        </div>
+
+        <div class="field-group">
+          <label for="challenger-input" class="field-label">挑戦者のお名前（任意）</label>
+          <input
+            id="challenger-input"
+            name="challenger"
+            type="text"
+            class="text-input"
+            maxlength="20"
+            placeholder="例：たろう"
+            enterkeyhint="done"
+          >
+        </div>
+
+        <div class="field-group">
+          <label for="bet-amount-input" class="field-label">掛け金（基本お年玉額）</label>
+          <div id="bet-chips" class="bet-chips" role="group" aria-label="掛け金プリセット">
+            <button type="button" class="btn-chip bet-chip" data-bet="500">¥500</button>
+            <button type="button" class="btn-chip bet-chip" data-bet="1000">¥1,000</button>
+            <button type="button" class="btn-chip bet-chip" data-bet="2000">¥2,000</button>
+            <button type="button" class="btn-chip bet-chip" data-bet="3000">¥3,000</button>
+            <button type="button" class="btn-chip bet-chip" data-bet="5000">¥5,000</button>
+          </div>
+          <div class="yen-input-wrap">
+            <span class="yen-prefix" aria-hidden="true">¥</span>
+            <input
+              id="bet-amount-input"
+              name="betAmount"
+              type="number"
+              class="text-input num-input"
+              min="100"
+              max="100000"
+              step="100"
+              inputmode="numeric"
+              required
+              aria-describedby="bet-error bet-rule-hint"
+            >
+          </div>
+          <p id="bet-error" class="field-error" role="alert" hidden></p>
+          <p id="bet-rule-hint" class="field-hint"></p>
+        </div>
+
+        <!-- Authentic Japanese 単勝 勝馬投票券 Preview -->
+        <div class="ticket-preview" aria-label="単勝馬券プレビュー">
+          <div class="ticket-header">
+            <span class="ticket-title">単勝 勝馬投票券</span>
+            <span id="ticket-round" class="ticket-round">第1R</span>
+          </div>
+          <div class="ticket-body">
+            <div class="ticket-selection">
+              <span id="ticket-gate" class="waku-badge">1</span>
+              <div class="ticket-horse-info">
+                <strong id="ticket-horse-name" class="ticket-horse-name">カガミモチオー</strong>
+                <span id="ticket-horse-odds" class="ticket-horse-odds">2.2倍（1番人気）</span>
+              </div>
+            </div>
+            <div class="ticket-payout">
+              <div class="ticket-payout-row">
+                <span>掛け金</span>
+                <strong id="ticket-bet" class="tabular">¥1,000</strong>
+              </div>
+              <div class="ticket-payout-row is-highlight">
+                <span>的中時</span>
+                <strong id="ticket-win-amount" class="tabular">¥2,200</strong>
+              </div>
+              <div id="ticket-cap-note" class="ticket-cap-note" hidden>※上限額が適用されます</div>
+            </div>
+          </div>
+          <div class="ticket-footer">
+            <span>はずれても：<strong id="ticket-consolation" class="tabular">¥500</strong></span>
+            <span id="ticket-rounding">100円切上</span>
+          </div>
+        </div>
+
+        <button id="start-race-btn" type="button" class="btn btn-primary btn-launch">
+          単勝で勝負！レース発走
+        </button>
+      </aside>
+    </div>
+
+    <!-- Arrival Board (shown after a race finishes) -->
+    <section id="arrival-section" class="card arrival-section" aria-labelledby="arrival-heading" hidden>
+      <div class="section-head">
+        <h2 id="arrival-heading" class="section-title">確定着順掲示板</h2>
+        <span id="arrival-round-meta" class="section-meta">第1R 確定</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>着</th>
+              <th>枠</th>
+              <th>馬名</th>
+              <th>オッズ</th>
+              <th>着差</th>
+            </tr>
+          </thead>
+          <tbody id="arrival-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Session History -->
+    <section class="card history-section" aria-labelledby="history-heading">
+      <div class="section-head">
+        <div>
+          <h2 id="history-heading" class="section-title">本日のお年玉履歴</h2>
+          <p id="history-summary" class="section-meta">まだレース履歴はありません</p>
+        </div>
+        <button id="open-clear-history-btn" type="button" class="btn btn-quiet" hidden>
+          履歴をクリア
+        </button>
+      </div>
+      <div id="history-empty" class="empty-note">レースを走らせると、的中結果とお年玉の合計がここに記録されます。</div>
+      <div id="history-table-wrap" class="table-wrap" hidden>
+        <table class="data-table history-table">
+          <thead>
+            <tr>
+              <th>R</th>
+              <th>挑戦者</th>
+              <th>予想</th>
+              <th>1着馬</th>
+              <th>結果</th>
+              <th class="col-right">お年玉額</th>
+            </tr>
+          </thead>
+          <tbody id="history-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>※このゲームはお年玉を楽しく渡すためのジョーク・パーティー用アプリです。設定・履歴はこのブラウザ内にのみ保存されます。</p>
+  </footer>
+
+  <!-- Settings Modal Dialog -->
+  <dialog id="settings-dialog" class="modal-dialog modal-wide" closedby="any" aria-labelledby="settings-title">
+    <form id="settings-form" novalidate>
+      <div class="modal-head">
+        <h1 id="settings-title" class="modal-title">馬・オッズ・ルール設定</h1>
+        <button type="button" id="settings-close-x" class="btn-icon" aria-label="設定を閉じる">×</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Presets -->
+        <fieldset class="settings-block">
+          <legend class="block-legend">プリセットから読み込み</legend>
+          <div id="preset-buttons" class="preset-row"></div>
+        </fieldset>
+
+        <!-- Horse Roster Editor -->
+        <fieldset class="settings-block">
+          <legend class="block-legend">出走馬エディタ（2〜8頭）</legend>
+          <div class="editor-note">馬名・単勝オッズ（1.1〜99.9倍）・脚質・毛色を自由に設定できます。勝率はオッズの逆数から自動計算されます。</div>
+          <div id="editor-rows" class="editor-rows"></div>
+          <div class="editor-footer">
+            <button type="button" id="add-horse-btn" class="btn btn-secondary">＋ 出走馬を追加</button>
+            <span id="editor-count-hint" class="field-hint"></span>
+          </div>
+          <p id="settings-error" class="field-error" role="alert" hidden></p>
+        </fieldset>
+
+        <!-- Host Otoshidama Rules -->
+        <fieldset class="settings-block">
+          <legend class="block-legend">お年玉ルール設定（親・幹事用）</legend>
+          <div class="rules-grid">
+            <div class="field-group">
+              <label for="rule-default-bet" class="field-label">基本掛け金（円）</label>
+              <input id="rule-default-bet" name="defaultBet" type="number" class="text-input num-input" min="100" max="100000" step="100" required>
+            </div>
+            <div class="field-group">
+              <label for="rule-consolation" class="field-label">はずれ時の最低保証（円）</label>
+              <input id="rule-consolation" name="consolationPrize" type="number" class="text-input num-input" min="0" max="100000" step="100" required>
+            </div>
+            <div class="field-group">
+              <label for="rule-max-payout" class="field-label">上限額（円・0で無制限）</label>
+              <input id="rule-max-payout" name="maxPayout" type="number" class="text-input num-input" min="0" max="500000" step="500" required>
+            </div>
+            <div class="field-group">
+              <label for="rule-rounding" class="field-label">端数の丸め方</label>
+              <select id="rule-rounding" name="roundingMode" class="select-input">
+                <option value="ceil100">100円単位 切り上げ</option>
+                <option value="round100">100円単位 四捨五入</option>
+                <option value="exact">1円単位そのまま</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="checkbox-row">
+            <input id="rule-lock-bet" name="lockBet" type="checkbox" class="checkbox-input">
+            <label for="rule-lock-bet" class="checkbox-label">メイン画面で掛け金を変更できないようロックする</label>
+          </div>
+        </fieldset>
+
+        <!-- Expected Value Summary for Host -->
+        <div class="ev-panel" aria-live="polite">
+          <div class="ev-panel-title">期待値チェック（基本掛け金ベース）</div>
+          <div class="ev-metrics">
+            <div class="ev-item">
+              <span class="ev-label">平均期待お年玉額</span>
+              <strong id="ev-avg" class="ev-value tabular">—</strong>
+            </div>
+            <div class="ev-item">
+              <span class="ev-label">最小お年玉</span>
+              <strong id="ev-min" class="ev-value tabular">—</strong>
+            </div>
+            <div class="ev-item">
+              <span class="ev-label">最大お年玉</span>
+              <strong id="ev-max" class="ev-value tabular">—</strong>
+            </div>
+          </div>
+          <p id="ev-subnote" class="ev-subnote"></p>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" id="reset-defaults-btn" class="btn btn-quiet">初期設定に戻す</button>
+        <div class="modal-foot-right">
+          <button type="button" id="settings-cancel-btn" class="btn btn-secondary">キャンセル</button>
+          <button type="submit" id="settings-save-btn" class="btn btn-primary">設定を保存する</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Result Pochibukuro Modal Dialog -->
+  <dialog id="result-dialog" class="modal-dialog" closedby="any" aria-labelledby="result-title">
+    <div class="result-shell">
+      <div class="pochi-card" id="pochi-card">
+        <div class="pochi-flap" aria-hidden="true"></div>
+        <div class="pochi-mizuhiki" aria-hidden="true"></div>
+        <span id="result-stamp" class="pochi-stamp">的中</span>
+        <h1 id="result-title" class="result-title">単勝的中！！</h1>
+        <p id="result-subtitle" class="result-subtitle">おめでとうございます！お年玉ゲット！</p>
+
+        <div class="pochi-amount-box">
+          <span class="pochi-amount-label">お年玉お渡し額</span>
+          <strong id="result-amount" class="pochi-amount tabular">¥2,200</strong>
+          <p id="result-breakdown" class="result-breakdown">¥1,000 × 2.2倍</p>
+        </div>
+      </div>
+
+      <div class="result-arrival">
+        <h2 class="result-subhead">レース結果（上位＆全着順）</h2>
+        <div id="result-podium" class="result-podium"></div>
+        <div class="table-wrap result-table-wrap">
+          <table class="data-table compact-table">
+            <thead>
+              <tr>
+                <th>着</th>
+                <th>枠</th>
+                <th>馬名</th>
+                <th>着差</th>
+              </tr>
+            </thead>
+            <tbody id="result-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <form method="dialog" class="result-actions">
+        <button type="submit" value="rematch" class="btn btn-secondary">同じ設定でもう一回</button>
+        <button type="submit" value="next" class="btn btn-primary" autofocus>次のレースへ</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Clear History Confirmation Modal -->
+  <dialog id="confirm-clear-dialog" class="modal-dialog modal-narrow" closedby="any" aria-labelledby="confirm-clear-title">
+    <h1 id="confirm-clear-title" class="modal-title">履歴をクリアしますか？</h1>
+    <p class="confirm-copy">本日のお年玉履歴とラウンド番号（第1Rに戻ります）をリセットします。馬名・オッズ・ルールの設定はそのまま残ります。</p>
+    <form method="dialog" class="confirm-actions">
+      <button type="submit" value="cancel" class="btn btn-secondary" autofocus>キャンセル</button>
+      <button type="submit" value="confirm" class="btn btn-danger">クリアする</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

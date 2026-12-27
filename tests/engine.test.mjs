@@ -1,0 +1,197 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PRESETS,
+  computeWinProbabilities,
+  computePopularityRanks,
+  calculatePayout,
+  computeHostStats,
+  sampleFinishOrder,
+  generateRaceSimulation,
+  evaluateHorseProgress,
+  formatMargin,
+  getRaceSnapshot,
+} from '../src/engine.js';
+
+// Deterministic Mulberry32 PRNG for reproducible tests
+function createRng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test('computeWinProbabilities sums to 1 and respects inverse odds', () => {
+  const horses = PRESETS[0].horses;
+  const probs = computeWinProbabilities(horses);
+
+  let sum = 0;
+  for (const h of horses) {
+    const p = probs.get(h.id);
+    assert.ok(p > 0 && p < 1, `Invalid probability for ${h.id}: ${p}`);
+    sum += p;
+  }
+  assert.ok(Math.abs(sum - 1) < 1e-12, `Probabilities sum to ${sum}`);
+
+  // Ratio of probabilities equals inverse ratio of odds
+  const p0 = probs.get(horses[0].id);
+  const p5 = probs.get(horses[5].id);
+  const expectedRatio = horses[5].odds / horses[0].odds;
+  assert.ok(Math.abs(p0 / p5 - expectedRatio) < 1e-10);
+});
+
+test('computePopularityRanks ranks ascending by odds with gate tie-break', () => {
+  const horses = [
+    { id: 'a', gate: 1, odds: 5.0 },
+    { id: 'b', gate: 2, odds: 2.0 },
+    { id: 'c', gate: 3, odds: 5.0 },
+    { id: 'd', gate: 4, odds: 1.5 },
+  ];
+  const ranks = computePopularityRanks(horses);
+  assert.equal(ranks.get('d'), 1);
+  assert.equal(ranks.get('b'), 2);
+  assert.equal(ranks.get('a'), 3);
+  assert.equal(ranks.get('c'), 4);
+});
+
+test('sampleFinishOrder matches theoretical win probabilities over 20,000 draws', () => {
+  const horses = PRESETS[0].horses;
+  const probs = computeWinProbabilities(horses);
+  const counts = new Map(horses.map((h) => [h.id, 0]));
+  const rng = createRng(20270101);
+  const trials = 20000;
+
+  for (let i = 0; i < trials; i++) {
+    const order = sampleFinishOrder(horses, rng);
+    assert.equal(order.length, horses.length);
+    assert.equal(new Set(order).size, horses.length);
+    counts.set(order[0], counts.get(order[0]) + 1);
+  }
+
+  for (const h of horses) {
+    const empirical = counts.get(h.id) / trials;
+    const expected = probs.get(h.id);
+    assert.ok(
+      Math.abs(empirical - expected) < 0.015,
+      `Horse ${h.name}: empirical ${empirical.toFixed(4)} vs expected ${expected.toFixed(4)}`
+    );
+  }
+});
+
+test('generateRaceSimulation preserves monotonicity, start=0, and exact finish order', () => {
+  const horses = PRESETS[1].horses; // 8 horses across all running styles
+  const rng = createRng(424242);
+
+  for (let run = 0; run < 50; run++) {
+    const picked = horses[run % horses.length].id;
+    const sim = generateRaceSimulation(horses, picked, rng);
+
+    assert.equal(sim.finishOrder.length, horses.length);
+    assert.equal(sim.tracks.length, horses.length);
+
+    for (const track of sim.tracks) {
+      assert.equal(evaluateHorseProgress(track, 0), 0, 'Must start exactly at 0');
+      assert.equal(
+        evaluateHorseProgress(track, track.finishTime),
+        1,
+        'Must reach exactly 1.0 at finishTime'
+      );
+
+      let prev = 0;
+      for (let t = 0.05; t <= sim.totalDuration + 0.001; t += 0.05) {
+        const cur = evaluateHorseProgress(track, t);
+        assert.ok(
+          cur + 1e-12 >= prev,
+          `Non-monotonic progress on run ${run}, horse ${track.name}, t=${t.toFixed(2)}: ${prev} -> ${cur}`
+        );
+        prev = cur;
+      }
+    }
+
+    // Verify exact finish order when crossing progress >= 1.0
+    const orderedByFinishTime = [...sim.tracks]
+      .sort((a, b) => a.finishTime - b.finishTime)
+      .map((tr) => tr.id);
+    assert.deepEqual(orderedByFinishTime, sim.finishOrder);
+
+    const endSnapshot = getRaceSnapshot(sim, sim.totalDuration);
+    assert.equal(endSnapshot.phase, 'finished');
+    assert.equal(endSnapshot.allFinished, true);
+    assert.deepEqual(
+      endSnapshot.rankings.map((r) => r.id),
+      sim.finishOrder
+    );
+  }
+});
+
+test('calculatePayout handles win/loss, rounding modes, max cap, and consolation floor', () => {
+  // ceil100 default (1010 * 2.3 = 2323 -> 2400)
+  assert.deepEqual(
+    calculatePayout({ betAmount: 1010, odds: 2.3, won: true, consolationPrize: 500, maxPayout: 0, roundingMode: 'ceil100' }),
+    { amount: 2400, rawAmount: 2323, capped: false, isConsolation: false }
+  );
+  // exact
+  assert.deepEqual(
+    calculatePayout({ betAmount: 1000, odds: 2.3, won: true, consolationPrize: 0, maxPayout: 0, roundingMode: 'exact' }),
+    { amount: 2300, rawAmount: 2300, capped: false, isConsolation: false }
+  );
+  assert.deepEqual(
+    calculatePayout({ betAmount: 777, odds: 1.9, won: true, consolationPrize: 0, maxPayout: 0, roundingMode: 'exact' }),
+    { amount: 1476, rawAmount: 1476, capped: false, isConsolation: false }
+  );
+  // round100 (1010 * 2.3 = 2323 -> 2300, 1030 * 2.3 = 2369 -> 2400)
+  assert.equal(
+    calculatePayout({ betAmount: 1010, odds: 2.3, won: true, roundingMode: 'round100' }).amount,
+    2300
+  );
+  assert.equal(
+    calculatePayout({ betAmount: 1030, odds: 2.3, won: true, roundingMode: 'round100' }).amount,
+    2400
+  );
+  // maxPayout cap
+  assert.deepEqual(
+    calculatePayout({ betAmount: 2000, odds: 24.0, won: true, consolationPrize: 500, maxPayout: 10000, roundingMode: 'ceil100' }),
+    { amount: 10000, rawAmount: 48000, capped: true, isConsolation: false }
+  );
+  // consolation floor on win
+  assert.equal(
+    calculatePayout({ betAmount: 300, odds: 1.2, won: true, consolationPrize: 500, roundingMode: 'ceil100' }).amount,
+    500
+  );
+  // loss returns consolationPrize
+  assert.deepEqual(
+    calculatePayout({ betAmount: 1000, odds: 5.0, won: false, consolationPrize: 500, maxPayout: 10000 }),
+    { amount: 500, rawAmount: 0, capped: false, isConsolation: true }
+  );
+  assert.deepEqual(
+    calculatePayout({ betAmount: 1000, odds: 5.0, won: false, consolationPrize: 0, maxPayout: 0 }),
+    { amount: 0, rawAmount: 0, capped: false, isConsolation: false }
+  );
+});
+
+test('computeHostStats computes finite expected values and valid payout bounds', () => {
+  const horses = PRESETS[0].horses;
+  const rules = { defaultBet: 1000, consolationPrize: 500, maxPayout: 10000, roundingMode: 'ceil100' };
+  const stats = computeHostStats(horses, rules);
+
+  assert.equal(stats.perHorse.length, horses.length);
+  assert.equal(stats.minPayout, 500);
+  assert.equal(stats.maxPayout, 10000);
+  assert.ok(Number.isFinite(stats.avgExpectedValue));
+  assert.ok(stats.avgExpectedValue >= stats.minPayout && stats.avgExpectedValue <= stats.maxPayout);
+  assert.ok(stats.favoriteExpectedValue > 500);
+  assert.ok(stats.longshotExpectedValue > 500);
+});
+
+test('formatMargin maps time gaps to authentic Japanese racing margins', () => {
+  assert.equal(formatMargin(0.01), 'ハナ');
+  assert.equal(formatMargin(0.05), 'クビ');
+  assert.equal(formatMargin(0.10), '1/2馬身');
+  assert.equal(formatMargin(0.22), '1馬身');
+  assert.equal(formatMargin(0.40), '2馬身');
+  assert.equal(formatMargin(2.0), '大差');
+});
