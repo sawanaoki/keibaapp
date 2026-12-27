@@ -20,7 +20,7 @@ const VALID_ROUNDING = new Set(['ceil100', 'round100', 'exact']);
 
 export function createDefaultState() {
   return {
-    version: 3,
+    version: 4,
     horses: clonePresetHorses('newyear'),
     rules: { ...DEFAULT_RULES },
     soundEnabled: true,
@@ -134,15 +134,20 @@ export function loadState() {
         }
       }
     }
+    if (prevVersion < 4) {
+      rules.defaultBet = 1000;
+      rules.lockBet = true;
+      migrated = true;
+    }
     const loaded = {
-      version: 3,
+      version: 4,
       horses,
       rules,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
       history: sanitizeHistory(parsed.history),
       roundNumber: Math.max(1, Math.round(Number(parsed.roundNumber) || 1)),
     };
-    if (migrated || prevVersion < 3) {
+    if (migrated || prevVersion < 4) {
       saveState(loaded);
     }
     return loaded;
@@ -154,7 +159,7 @@ export function loadState() {
 export function saveState(state) {
   try {
     const payload = {
-      version: 3,
+      version: 4,
       horses: sanitizeHorses(state.horses),
       rules: sanitizeRules(state.rules),
       soundEnabled: Boolean(state.soundEnabled),

@@ -142,6 +142,58 @@ export class RaceAudio {
   }
 
   /**
+   * Subtle filtered pink-noise stadium crowd roar crescendo entering final stretch.
+   */
+  playCrowdSwell() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const duration = 3.2;
+    const sampleRate = ctx.sampleRate;
+    const frameCount = Math.max(1, Math.floor(sampleRate * duration));
+    const buffer = ctx.createBuffer(1, frameCount, sampleRate);
+    const data = buffer.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < frameCount; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.950 * b2 + white * 0.048;
+      data[i] = (b0 + b1 + b2 + white * 0.01) * 1.4;
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(520, ctx.currentTime);
+    filter.frequency.linearRampToValueAtTime(1100, ctx.currentTime + duration * 0.72);
+    filter.Q.setValueAtTime(0.65, ctx.currentTime);
+
+    const g = ctx.createGain();
+    const now = ctx.currentTime;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.055, now + duration * 0.70);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    source.connect(filter);
+    filter.connect(g);
+    g.connect(ctx.destination);
+    source.start(now);
+    source.stop(now + duration + 0.05);
+  }
+
+  /**
+   * Crisp slit-camera shutter click played on photo-finish wire crossing.
+   */
+  playPhotoShutter() {
+    if (!this.ensureContext()) return;
+    this.noiseBurst(0.0, 0.038, { gain: 0.14, filterFreq: 3400, q: 1.8 });
+    this.noiseBurst(0.042, 0.028, { gain: 0.09, filterFreq: 2400, q: 2.2 });
+    this.tone(1850, 0.0, 0.025, { type: 'triangle', gain: 0.05, endFreq: 720, attack: 0.003 });
+  }
+
+  /**
    * Bright celebratory arpeggio when player hits 単勝的中!
    */
   playWinChime() {

@@ -723,6 +723,57 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.lock-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.56rem;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  border: 1px solid var(--gold);
+  color: var(--gold-ink);
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.bet-locked-display {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  padding: 0.58rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background: var(--turf-soft);
+  border: 1.5px solid var(--turf-mid);
+  color: var(--turf-deep);
+}
+
+.bet-locked-amount {
+  font-size: 1.28rem;
+  font-weight: 800;
+}
+
+.bet-locked-note {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.fastest-3f {
+  color: var(--vermilion);
+  font-weight: 800;
+}
+
+.photo-finish-pill {
+  display: inline-block;
+  margin-left: 0.45rem;
+  padding: 0.12rem 0.52rem;
+  border-radius: 999px;
+  background: var(--vermilion);
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
 .bet-chips {
   display: flex;
   flex-wrap: wrap;

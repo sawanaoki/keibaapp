@@ -82,6 +82,7 @@ class OtoshidamaApp {
     this.rafId = null;
     this.lastFrameMs = 0;
     this.stretchCuePlayed = false;
+    this.shutterPlayed = false;
     this.fanfareTimerId = null;
     this.resultTimerId = null;
     this.lastResultRecord = null;
@@ -123,10 +124,13 @@ class OtoshidamaApp {
 
       lockIndicator: document.getElementById('lock-indicator'),
       challengerInput: document.getElementById('challenger-input'),
+      betLockedDisplay: document.getElementById('bet-locked-display'),
+      betEditableWrap: document.getElementById('bet-editable-wrap'),
       betChips: [...document.querySelectorAll('.bet-chip')],
       betAmountInput: document.getElementById('bet-amount-input'),
       betError: document.getElementById('bet-error'),
       betRuleHint: document.getElementById('bet-rule-hint'),
+      resultPhotoBadge: document.getElementById('result-photo-badge'),
 
       ticketRound: document.getElementById('ticket-round'),
       ticketGate: document.getElementById('ticket-gate'),
@@ -499,6 +503,12 @@ class OtoshidamaApp {
     const activeBet = locked ? this.state.rules.defaultBet : this.currentBetAmount;
 
     this.dom.lockIndicator.hidden = !locked;
+    this.dom.lockIndicator.textContent = activeBet === 1000 ? '千円固定' : '金額固定';
+    this.dom.betLockedDisplay.hidden = !locked;
+    this.dom.betEditableWrap.hidden = locked;
+    const lockedAmt = this.dom.betLockedDisplay.querySelector('.bet-locked-amount');
+    if (lockedAmt) lockedAmt.textContent = formatYen(activeBet);
+
     this.dom.betAmountInput.disabled = locked || busy;
     if (!skipInputSync) {
       this.dom.betAmountInput.value = String(activeBet);
@@ -644,6 +654,7 @@ class OtoshidamaApp {
     this.simTime = 0;
     this.isPaused = false;
     this.stretchCuePlayed = false;
+    this.shutterPlayed = false;
     this.lastRenderedCommentary = '';
     this.dom.pauseBtn.textContent = '一時停止';
     this.dom.pauseBtn.disabled = false;
@@ -678,7 +689,18 @@ class OtoshidamaApp {
 
     const dtSec = Math.min(0.05, Math.max(0, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
-    this.simTime = Math.min(this.sim.totalDuration, this.simTime + dtSec * this.speedMultiplier);
+
+    const prevSnap = getRaceSnapshot(this.sim, this.simTime);
+    const reduced = this.renderer.isReducedMotion();
+    const inSlowMo =
+      this.sim.isPhotoFinish &&
+      !reduced &&
+      this.speedMultiplier <= 1.5 &&
+      prevSnap.leaderProgress >= 0.966 &&
+      !prevSnap.winnerCrossed;
+    const effectiveSpeed = inSlowMo ? Math.min(this.speedMultiplier, 0.36) : this.speedMultiplier;
+
+    this.simTime = Math.min(this.sim.totalDuration, this.simTime + dtSec * effectiveSpeed);
 
     const snapshot = getRaceSnapshot(this.sim, this.simTime);
     this.renderer.renderSnapshot(this.sim, snapshot);
@@ -686,15 +708,20 @@ class OtoshidamaApp {
     this.updateStageStatus('racing', snapshot.remainingMeters, snapshot.commentary);
 
     if (snapshot.remainingMeters > 0) {
-      this.audio.playHoofBeat(this.speedMultiplier * (snapshot.remainingMeters < 400 ? 1.2 : 1));
+      this.audio.playHoofBeat(effectiveSpeed * (snapshot.remainingMeters < 400 ? 1.25 : 1));
     }
     if (!this.stretchCuePlayed && snapshot.remainingMeters <= 320 && snapshot.remainingMeters > 0) {
       this.stretchCuePlayed = true;
       this.audio.playStretchCue();
+      this.audio.playCrowdSwell();
+    }
+    if (!this.shutterPlayed && this.sim.isPhotoFinish && snapshot.winnerCrossed) {
+      this.shutterPlayed = true;
+      this.audio.playPhotoShutter();
     }
 
     if (snapshot.allFinished && this.simTime >= this.sim.totalDuration - 0.01) {
-      this.completeRace();
+      this.completeRace({ skipSuspense: false });
       return;
     }
 
@@ -709,10 +736,10 @@ class OtoshidamaApp {
     const snapshot = getRaceSnapshot(this.sim, this.simTime);
     this.renderer.renderSnapshot(this.sim, snapshot);
     this.renderMinimap(snapshot);
-    this.completeRace();
+    this.completeRace({ skipSuspense: true });
   }
 
-  completeRace() {
+  completeRace({ skipSuspense = false } = {}) {
     if (this.racePhase === 'finished' || !this.sim) return;
     this.clearTimers();
     this.racePhase = 'finished';
@@ -720,7 +747,17 @@ class OtoshidamaApp {
     const finalSnap = getRaceSnapshot(this.sim, this.sim.totalDuration);
     this.renderer.renderSnapshot(this.sim, finalSnap);
     this.renderMinimap(finalSnap);
-    this.updateStageStatus('finished', 0, finalSnap.commentary);
+
+    const showPhotoSuspense = !skipSuspense && this.sim.isPhotoFinish;
+    if (showPhotoSuspense) {
+      this.updateStageStatus(
+        'finished',
+        0,
+        '写真判定中…！スリットカメラの判定をお待ちください！'
+      );
+    } else {
+      this.updateStageStatus('finished', 0, finalSnap.commentary);
+    }
 
     this.dom.pauseBtn.disabled = true;
     this.dom.skipToResultBtn.disabled = true;
@@ -762,16 +799,18 @@ class OtoshidamaApp {
     this.renderArrivalBoard(this.sim, picked.id, record.round);
     this.renderHistory();
 
-    if (won) {
-      this.audio.playWinChime();
-    } else {
-      this.audio.playLoseCue();
-    }
-
-    // Small festive beat before opening Pochibukuro modal
+    const revealDelay = showPhotoSuspense ? 850 : 360;
     this.resultTimerId = window.setTimeout(() => {
+      if (showPhotoSuspense) {
+        this.updateStageStatus('finished', 0, finalSnap.commentary);
+      }
+      if (won) {
+        this.audio.playWinChime();
+      } else {
+        this.audio.playLoseCue();
+      }
       this.openResultModal(record, payout, this.sim);
-    }, 360);
+    }, revealDelay);
   }
 
   prepareNextRound({ incrementRound = true, preserveArrival = true } = {}) {
@@ -842,10 +881,15 @@ class OtoshidamaApp {
         nameTd.appendChild(el('span', 'pick-star', '★'));
       }
 
-      const oddsTd = el('td', 'tabular', `${tr.odds.toFixed(1)}倍`);
+      const timeTd = el('td', 'tabular', tr.realTimeLabel);
       const marginTd = el('td', '', tr.finalRank === 1 ? '—' : tr.marginLabel);
+      const last3FTd = el(
+        'td',
+        tr.fastest3F ? 'tabular fastest-3f' : 'tabular',
+        `${tr.last3F.toFixed(1)}`
+      );
 
-      row.append(rankTd, gateTd, nameTd, oddsTd, marginTd);
+      row.append(rankTd, gateTd, nameTd, timeTd, marginTd, last3FTd);
       this.dom.arrivalTbody.appendChild(row);
     }
 
@@ -891,6 +935,13 @@ class OtoshidamaApp {
   /* ---------- Result Modal ---------- */
   openResultModal(record, payout, sim) {
     this.dom.pochiCard.classList.toggle('is-win', record.won);
+
+    if (this.dom.resultPhotoBadge) {
+      this.dom.resultPhotoBadge.hidden = !sim.isPhotoFinish;
+      if (sim.isPhotoFinish) {
+        this.dom.resultPhotoBadge.textContent = `写真判定！${sim.photoMarginLabel}差`;
+      }
+    }
 
     if (record.won) {
       this.dom.resultStamp.textContent = '大的中';
@@ -948,6 +999,7 @@ class OtoshidamaApp {
       row.appendChild(gateTd);
 
       row.appendChild(el('td', '', tr.name));
+      row.appendChild(el('td', 'tabular', tr.realTimeLabel));
       row.appendChild(el('td', '', tr.finalRank === 1 ? '—' : tr.marginLabel));
       this.dom.resultTbody.appendChild(row);
     }

@@ -6,7 +6,7 @@
 
 import { RACE_DISTANCE_METERS, getCoatColor, getWakuColor } from './engine.js';
 
-const WORLD_LENGTH = 3000; // px from start line (progress=0) to finish line (progress=1)
+const WORLD_LENGTH = 3400; // px from start line (progress=0) to finish line (progress=1); 1馬身 ≈ 44px
 const START_X = 240;
 const FINISH_X = START_X + WORLD_LENGTH;
 
@@ -180,18 +180,18 @@ export class RaceRenderer {
       const layout = this.getLayout(snapshot.states.length);
       for (let i = 0; i < snapshot.states.length; i++) {
         const s = snapshot.states[i];
-        if (s.speed > 0.03 && Math.random() < (s.surging ? 0.55 : 0.28)) {
-          const wx = START_X + s.progress * WORLD_LENGTH - 24;
+        if (s.speed > 0.03 && Math.random() < (s.surging ? 0.58 : 0.30)) {
+          const wx = START_X + s.progress * WORLD_LENGTH - 52;
           const wy = layout.turfTop + (i + 0.68) * layout.laneH + (Math.random() - 0.5) * 6;
           this.particles.push({
             x: wx,
             y: wy,
-            vx: -(40 + Math.random() * 70),
-            vy: -(18 + Math.random() * 34),
+            vx: -(45 + Math.random() * 80),
+            vy: -(20 + Math.random() * 38),
             life: 0,
-            maxLife: 0.35 + Math.random() * 0.25,
+            maxLife: 0.36 + Math.random() * 0.25,
             size: s.surging ? 3.2 : 2.3,
-            color: s.surging && Math.random() < 0.35 ? '#F5C443' : '#523A24',
+            color: s.surging && Math.random() < 0.30 ? '#F5C443' : '#523A24',
           });
         }
       }
@@ -213,9 +213,14 @@ export class RaceRenderer {
     this.drawScene({
       time: snapshot.time,
       states: snapshot.states,
+      rankings: snapshot.rankings,
       pickedHorseId: sim.pickedHorseId,
       gateOpenFactor,
       leaderProgress: leaderP,
+      remainingMeters: snapshot.remainingMeters,
+      displayClockLabel: snapshot.displayClockLabel,
+      photoFinishZone: snapshot.photoFinishZone,
+      phase: snapshot.phase,
       cameraX: this.cameraX,
       showPreBanner: false,
       winnerCrossed: snapshot.winnerCrossed,
@@ -225,8 +230,14 @@ export class RaceRenderer {
   drawScene({
     time,
     states,
+    rankings = [],
     pickedHorseId,
     gateOpenFactor,
+    leaderProgress = 0,
+    remainingMeters = 1600,
+    displayClockLabel = '0:00.0',
+    photoFinishZone = false,
+    phase = 'pre',
     cameraX,
     winnerCrossed = false,
   }) {
@@ -461,11 +472,11 @@ export class RaceRenderer {
       ctx.fillStyle = 'rgba(255,255,255,0.55)';
       ctx.fillRect(startSX - 1, layout.turfTop, 2, layout.turfH);
 
-      // Gate box frames behind horses
+      // Gate box frames aligned to nose-at-startSX horses
       for (let i = 0; i < states.length; i++) {
         const y = layout.turfTop + i * layout.laneH;
-        const gateW = 54;
-        const gx = startSX - gateW - 4;
+        const gateW = 68;
+        const gx = startSX - gateW;
         const waku = getWakuColor(states[i].gate);
 
         ctx.fillStyle = 'rgba(30, 34, 38, 0.65)';
@@ -508,6 +519,25 @@ export class RaceRenderer {
         ctx.fillRect(finishSX, layout.turfTop + row * sq, 3, sq);
       }
 
+      // Precision photo-finish slit guide line as pack closes in
+      if (leaderProgress >= 0.94) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(finishSX, layout.turfTop - 44);
+        ctx.lineTo(finishSX, layout.turfBottom);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(198, 40, 40, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(finishSX + 1, layout.turfTop - 44);
+        ctx.lineTo(finishSX + 1, layout.turfBottom);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // Finish board pole (above top rail)
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(finishSX - 3, layout.turfTop - 52, 6, 52);
@@ -542,7 +572,7 @@ export class RaceRenderer {
     }
     ctx.globalAlpha = 1;
 
-    // 5. Horses & Jockeys (top to bottom by lane)
+    // 5. Horses & Jockeys (top to bottom by lane; nose aligns strictly to START_X + progress * WORLD_LENGTH)
     for (let i = 0; i < states.length; i++) {
       const s = states[i];
       const worldX = START_X + s.progress * WORLD_LENGTH;
@@ -560,8 +590,8 @@ export class RaceRenderer {
           const ly = cy - 10 + l * 8;
           const len = 18 + ((time * 120 + l * 13 + i * 7) % 18);
           ctx.beginPath();
-          ctx.moveTo(sx - 28 * scale, ly);
-          ctx.lineTo(sx - 28 * scale - len, ly);
+          ctx.moveTo(sx - 58 * scale, ly);
+          ctx.lineTo(sx - 58 * scale - len, ly);
           ctx.stroke();
         }
         ctx.restore();
@@ -576,12 +606,128 @@ export class RaceRenderer {
     ctx.fillStyle = palette.apron;
     ctx.fillRect(0, layout.turfBottom + 4, w, h - (layout.turfBottom + 4));
 
-    // Tiny subtle finish-line guide label on apron when visible
     ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
     ctx.font = '11px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText('東京芝1600m（特設コース）', 12, layout.turfBottom + 12);
+
+    // 7. Compact JRA Broadcast HUD overlay during racing/finished
+    if ((phase === 'racing' || phase === 'finished') && rankings.length > 0) {
+      this.drawBroadcastHud(ctx, w, {
+        rankings,
+        pickedHorseId,
+        displayClockLabel,
+        remainingMeters,
+        leaderProgress,
+        phase,
+      });
+    }
+
+    // 8. Subtle PHOTO FINISH corner pill (steady, zero rapid flashing per WCAG 2.3.1)
+    if (photoFinishZone) {
+      const pillW = w < 440 ? 116 : 138;
+      const pillH = 26;
+      const px = w - pillW - 10;
+      const py = 10;
+      ctx.save();
+      ctx.fillStyle = 'rgba(150, 20, 20, 0.92)';
+      ctx.strokeStyle = '#F5C443';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(px, py, pillW, pillH, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFFDF5';
+      ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('写真判定 / PHOTO', px + pillW / 2, py + pillH / 2 + 0.5);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  drawBroadcastHud(ctx, canvasWidth, { rankings, pickedHorseId, displayClockLabel, remainingMeters, leaderProgress, phase }) {
+    const compact = canvasWidth < 500;
+    const boxW = compact ? 132 : 168;
+    const rowH = compact ? 15 : 17;
+    const topCount = Math.min(3, rankings.length);
+    const headerH = compact ? 20 : 22;
+    const boxH = headerH + topCount * rowH + 6;
+    const x = 8;
+    const y = 8;
+
+    let stageLabel = '序盤';
+    if (phase === 'finished' || remainingMeters <= 0) stageLabel = 'GOAL';
+    else if (remainingMeters <= 200) stageLabel = '残り200m';
+    else if (leaderProgress >= 0.72) stageLabel = '最後の直線';
+    else if (leaderProgress >= 0.45) stageLabel = '3-4コーナー';
+    else if (leaderProgress >= 0.18) stageLabel = '向こう正面';
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 42, 29, 0.84)';
+    ctx.strokeStyle = 'rgba(245, 196, 67, 0.65)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y, boxW, boxH, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Header row: clock + stage
+    ctx.fillStyle = '#F5C443';
+    ctx.font = `bold ${compact ? 10 : 11}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(displayClockLabel, x + 7, y + headerH / 2 + 0.5);
+
+    ctx.fillStyle = '#E5F2EA';
+    ctx.font = `bold ${compact ? 9 : 10}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'right';
+    ctx.fillText(stageLabel, x + boxW - 7, y + headerH / 2 + 0.5);
+
+    // Subtle divider
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.beginPath();
+    ctx.moveTo(x + 5, y + headerH);
+    ctx.lineTo(x + boxW - 5, y + headerH);
+    ctx.stroke();
+
+    // Top 3 runners live order
+    for (let i = 0; i < topCount; i++) {
+      const r = rankings[i];
+      const ry = y + headerH + 3 + i * rowH + rowH / 2;
+      const waku = getWakuColor(r.gate);
+      const isPicked = r.id === pickedHorseId;
+
+      if (isPicked) {
+        ctx.fillStyle = 'rgba(245, 196, 67, 0.24)';
+        ctx.fillRect(x + 3, ry - rowH / 2 + 1, boxW - 6, rowH - 2);
+      }
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `bold ${compact ? 9 : 10}px system-ui, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText(String(i + 1), x + 7, ry + 0.5);
+
+      ctx.fillStyle = waku.bg;
+      ctx.fillRect(x + 17, ry - 5.5, 11, 11);
+      ctx.strokeStyle = waku.border === '#FFFFFF' ? '#4B5563' : 'rgba(255,255,255,0.4)';
+      ctx.lineWidth = 0.7;
+      ctx.strokeRect(x + 17, ry - 5.5, 11, 11);
+      ctx.fillStyle = waku.text;
+      ctx.font = 'bold 8px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(r.gate), x + 22.5, ry + 0.5);
+
+      const maxChars = compact ? 6 : 8;
+      const shortName = r.name.length > maxChars ? `${r.name.slice(0, maxChars)}…` : r.name;
+      ctx.fillStyle = isPicked ? '#FCE69B' : '#FFFFFF';
+      ctx.font = `${isPicked ? 'bold' : 'normal'} ${compact ? 9.5 : 10}px system-ui, -apple-system, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText(shortName, x + 33, ry + 0.5);
+    }
 
     ctx.restore();
   }
@@ -590,19 +736,23 @@ export class RaceRenderer {
     const coat = getCoatColor(state.coat);
     const waku = getWakuColor(state.gate);
     const isMoving = state.speed > 0.015;
-    const gallopSpeed = 14 + state.speed * 110;
+    const driving = isMoving && state.progress > 0.76 && !state.finished;
+    const gallopSpeed = 14 + state.speed * (driving ? 135 : 112);
     const phase = reduced ? 0 : time * gallopSpeed + state.gate * 1.1;
-    const bob = isMoving && !reduced ? Math.sin(phase) * 2.2 : 0;
+    const bob = isMoving && !reduced ? Math.sin(phase) * (driving ? 1.8 : 2.2) : 0;
     const stretch = isMoving && !reduced ? Math.cos(phase) * 0.65 : 0;
+    const driveLean = driving ? 1 : 0;
 
     ctx.save();
     ctx.translate(x, y + bob);
     ctx.scale(scale, scale);
+    // Align exact tip of horse's nose to local x = 0 (progress wire precision)
+    ctx.translate(-32, 0);
 
     // Ground shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(-2, 13 - bob * 0.6, 20, 4.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(-2, 13 - bob * 0.6, 20 + driveLean * 2, 4.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Picked horse golden highlight halo
@@ -615,7 +765,8 @@ export class RaceRenderer {
     }
 
     // Back legs (darker shadow)
-    const legAngle = (offset) => (isMoving && !reduced ? Math.sin(phase + offset) * 0.58 : 0.05 * Math.sin(offset));
+    const legSwing = driving ? 0.68 : 0.58;
+    const legAngle = (offset) => (isMoving && !reduced ? Math.sin(phase + offset) * legSwing : 0.05 * Math.sin(offset));
     this.drawLeg(ctx, -12, 4, legAngle(0.0), coat.shadow, 1.0);
     this.drawLeg(ctx, 8, 4, legAngle(Math.PI * 0.85), coat.shadow, 1.0);
 
@@ -624,7 +775,7 @@ export class RaceRenderer {
     ctx.fillStyle = coat.mane;
     ctx.beginPath();
     ctx.moveTo(-18, -3);
-    ctx.quadraticCurveTo(-29, -4 + tailWag, -34, 4 + tailWag * 0.6);
+    ctx.quadraticCurveTo(-29, -4 + tailWag, -34 - driveLean * 3, 4 + tailWag * 0.6);
     ctx.quadraticCurveTo(-26, 4 + tailWag * 0.3, -17, 1);
     ctx.closePath();
     ctx.fill();
@@ -632,7 +783,7 @@ export class RaceRenderer {
     // Torso
     ctx.fillStyle = coat.body;
     ctx.beginPath();
-    ctx.ellipse(-2, -1, 18, 8.2, -0.05 + stretch * 0.04, 0, Math.PI * 2);
+    ctx.ellipse(-2, -1 + driveLean * 0.5, 18 + driveLean * 1.2, 8.2 - driveLean * 0.4, -0.05 + stretch * 0.04, 0, Math.PI * 2);
     ctx.fill();
 
     // Subtle rump/shoulder highlight
@@ -647,13 +798,15 @@ export class RaceRenderer {
     this.drawLeg(ctx, -9, 5, legAngle(Math.PI * 0.45), coat.body, 1.05);
     this.drawLeg(ctx, 11, 5, legAngle(Math.PI * 1.3), coat.body, 1.05);
 
-    // Neck & head
-    const headPitch = isMoving && !reduced ? Math.sin(phase - 0.8) * 1.8 : 0;
+    // Neck & head (stretches forward & lowers during final-straight drive!)
+    const headPitch = isMoving && !reduced ? Math.sin(phase - 0.8) * (driving ? 1.4 : 1.8) : 0;
+    const headDrop = driveLean * 3.0;
+    const headReach = driveLean * 2.5;
     ctx.fillStyle = coat.body;
     ctx.beginPath();
     ctx.moveTo(10, -4);
-    ctx.lineTo(22, -14 + headPitch);
-    ctx.lineTo(27, -10 + headPitch);
+    ctx.lineTo(22 + headReach, -14 + headPitch + headDrop);
+    ctx.lineTo(27 + headReach, -10 + headPitch + headDrop);
     ctx.lineTo(15, 2);
     ctx.closePath();
     ctx.fill();
@@ -662,24 +815,24 @@ export class RaceRenderer {
     ctx.fillStyle = coat.mane;
     ctx.beginPath();
     ctx.moveTo(10, -6);
-    ctx.lineTo(21, -15 + headPitch);
-    ctx.lineTo(19, -11 + headPitch);
+    ctx.lineTo(21 + headReach, -15 + headPitch + headDrop);
+    ctx.lineTo(19 + headReach, -11 + headPitch + headDrop);
     ctx.lineTo(9, -3);
     ctx.closePath();
     ctx.fill();
 
-    // Head snout
+    // Head snout (tip hits x ≈ 32 - 32 = 0!)
     ctx.fillStyle = coat.body;
     ctx.beginPath();
-    ctx.ellipse(26, -11 + headPitch, 6.2, 3.8, 0.35, 0, Math.PI * 2);
+    ctx.ellipse(25.8, -11 + headPitch + headDrop, 6.2, 3.7, 0.32 + driveLean * 0.14, 0, Math.PI * 2);
     ctx.fill();
 
     // Ear
     ctx.fillStyle = coat.shadow;
     ctx.beginPath();
-    ctx.moveTo(21, -15 + headPitch);
-    ctx.lineTo(23, -20 + headPitch);
-    ctx.lineTo(25, -14 + headPitch);
+    ctx.moveTo(21 + headReach * 0.6, -15 + headPitch + headDrop);
+    ctx.lineTo(22.5 + headReach * 0.4, -20 + headPitch + headDrop);
+    ctx.lineTo(24.5 + headReach * 0.6, -14 + headPitch + headDrop);
     ctx.closePath();
     ctx.fill();
 
@@ -695,15 +848,16 @@ export class RaceRenderer {
     ctx.textBaseline = 'middle';
     ctx.fillText(String(state.gate), -3.5, -1.8);
 
-    // Jockey silks (leaning forward)
+    // Jockey silks (deeper crouch & rhythmic arm pumping during final-straight drive!)
+    const pump = driving && !reduced ? Math.sin(phase * 1.15) * 3.0 : 0;
     ctx.save();
-    ctx.translate(1, -12);
+    ctx.translate(1 + driveLean * 1.5, -12 + driveLean * 1.8);
     // Boots/stirrup
     ctx.strokeStyle = '#1C1E21';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.moveTo(0, 2);
-    ctx.lineTo(-4, 7);
+    ctx.lineTo(-4, 7 - driveLean);
     ctx.stroke();
 
     // Torso silks in Waku color
@@ -711,16 +865,16 @@ export class RaceRenderer {
     ctx.strokeStyle = waku.border;
     ctx.lineWidth = 0.9;
     ctx.beginPath();
-    ctx.ellipse(1, -2, 6.2, 4.4, -0.45, 0, Math.PI * 2);
+    ctx.ellipse(1, -2 + driveLean * 0.8, 6.2 + driveLean * 0.4, 4.4 - driveLean * 0.3, -0.45 - driveLean * 0.18, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Arms reaching toward reins
+    // Arms reaching / pumping toward reins
     ctx.strokeStyle = waku.silkStripe;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(4, -3);
-    ctx.lineTo(13, -1 + headPitch * 0.5);
+    ctx.lineTo(13 + pump * 0.5, -1 + headPitch * 0.5 + headDrop * 0.4);
     ctx.stroke();
 
     // Helmet in authentic JRA Waku cap color
@@ -728,13 +882,13 @@ export class RaceRenderer {
     ctx.strokeStyle = waku.border;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.arc(6.5, -8.5, 4.3, 0, Math.PI * 2);
+    ctx.arc(6.5 + driveLean * 1.2, -8.5 + driveLean * 1.5, 4.3, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     // Visor
     ctx.beginPath();
-    ctx.moveTo(9, -9.5);
-    ctx.lineTo(13, -8.5);
+    ctx.moveTo(9 + driveLean * 1.2, -9.5 + driveLean * 1.5);
+    ctx.lineTo(13 + driveLean * 1.2, -8.5 + driveLean * 1.5);
     ctx.strokeStyle = waku.border;
     ctx.lineWidth = 1.6;
     ctx.stroke();
@@ -744,8 +898,8 @@ export class RaceRenderer {
     ctx.strokeStyle = 'rgba(30, 30, 36, 0.6)';
     ctx.lineWidth = 0.8;
     ctx.beginPath();
-    ctx.moveTo(14, -13);
-    ctx.lineTo(29, -9 + headPitch);
+    ctx.moveTo(14 + pump * 0.4, -13 + driveLean * 1.8);
+    ctx.lineTo(28.5, -9 + headPitch + headDrop);
     ctx.stroke();
 
     // Name tag above horse (compact badge)

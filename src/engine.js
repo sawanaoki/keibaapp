@@ -4,7 +4,7 @@
  */
 
 export const RACE_DISTANCE_METERS = 1600;
-export const WINNER_FINISH_TIME = 13.0;
+export const WINNER_FINISH_TIME = 14.2;
 export const COAST_OUT_DURATION = 1.4;
 
 /**
@@ -42,7 +42,7 @@ export function getCoatColor(coatId) {
 
 /**
  * Running style pace profiles.
- * early/mid/late weights shape velocity across normalized race progress u in [0, 1].
+ * Tightly tuned so the pack stays realistically cohesive mid-race and compresses into a dramatic final straight.
  */
 export const RUNNING_STYLES = {
   nige: {
@@ -50,28 +50,28 @@ export const RUNNING_STYLES = {
     label: '逃げ',
     shortLabel: '逃',
     description: 'スタートダッシュで先頭へ',
-    paceCurve: (u) => 1.24 - 0.34 * u + 0.08 * Math.exp(-Math.pow((u - 0.14) / 0.16, 2)),
+    paceCurve: (u) => 1.13 - 0.22 * u + 0.06 * Math.exp(-Math.pow((u - 0.14) / 0.16, 2)),
   },
   senko: {
     id: 'senko',
     label: '先行',
     shortLabel: '先',
     description: '好位で安定した運び',
-    paceCurve: (u) => 1.07 - 0.08 * Math.cos(Math.PI * u) + 0.05 * Math.sin(Math.PI * u),
+    paceCurve: (u) => 1.04 - 0.04 * Math.cos(Math.PI * u) + 0.03 * Math.sin(Math.PI * u),
   },
   sashi: {
     id: 'sashi',
     label: '差し',
     shortLabel: '差',
     description: '中団から直線で伸びる',
-    paceCurve: (u) => 0.90 + 0.24 * Math.pow(u, 1.6) + 0.10 * Math.exp(-Math.pow((u - 0.84) / 0.18, 2)),
+    paceCurve: (u) => 0.94 + 0.15 * Math.pow(u, 1.6) + 0.08 * Math.exp(-Math.pow((u - 0.85) / 0.17, 2)),
   },
   oikomi: {
     id: 'oikomi',
     label: '追込',
     shortLabel: '追',
     description: '後方待機からの豪快な末脚',
-    paceCurve: (u) => 0.78 + 0.44 * Math.pow(u, 2.3) + 0.18 * Math.exp(-Math.pow((u - 0.90) / 0.16, 2)),
+    paceCurve: (u) => 0.86 + 0.28 * Math.pow(u, 2.2) + 0.13 * Math.exp(-Math.pow((u - 0.90) / 0.15, 2)),
   },
 };
 
@@ -129,7 +129,7 @@ export const DEFAULT_RULES = {
   consolationPrize: 500,
   maxPayout: 5000,
   roundingMode: 'ceil100',
-  lockBet: false,
+  lockBet: true,
 };
 
 export function clonePresetHorses(presetId = 'newyear') {
@@ -356,21 +356,50 @@ export function formatMargin(deltaSec) {
   return '大差';
 }
 
-const SAMPLE_STEPS = 260;
+/**
+ * Formats seconds into authentic JRA race clock format M:SS.d (e.g. 92.64 -> "1:32.6").
+ */
+export function formatRaceTime(totalSeconds) {
+  const safe = Math.max(0, Number(totalSeconds) || 0);
+  const roundedTenths = Math.round(safe * 10);
+  const minutes = Math.floor(roundedTenths / 600);
+  const remTenths = roundedTenths % 600;
+  const secs = Math.floor(remTenths / 10);
+  const tenths = remTenths % 10;
+  return `${minutes}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
+const SAMPLE_STEPS = 280;
+
+function findNormalizedTimeAtProgress(samples, targetProgress) {
+  if (targetProgress <= 0) return 0;
+  if (targetProgress >= 1) return 1;
+  for (let i = 1; i <= SAMPLE_STEPS; i++) {
+    if (samples[i] >= targetProgress) {
+      const prev = samples[i - 1];
+      const span = samples[i] - prev;
+      const frac = span > 1e-12 ? (targetProgress - prev) / span : 0;
+      return (i - 1 + frac) / SAMPLE_STEPS;
+    }
+  }
+  return 1;
+}
 
 /**
  * Build a strictly monotonically increasing progress curve from (0,0) to (finishTime,1),
- * plus smooth coast-out past the finish line up to totalDuration.
+ * with subtle gate break variation, cohesive pack racing, late-straight rivalry choreography,
+ * and smooth coast-out past the finish wire.
  */
-function buildHorseTrack(horse, finalRank, finishTime, prevFinishTime, rng) {
+function buildHorseTrack(horse, finalRank, finishTime, prevFinishTime, winnerRealTime, rng) {
   const styleDef = getRunningStyle(horse.style);
   const phase = rng() * Math.PI * 2;
-  const freq = (2.1 + rng() * 1.4) * Math.PI;
-  const waveAmp = 0.07 + rng() * 0.09;
-  const burstCenter = 0.62 + rng() * 0.26;
+  const freq = (2.0 + rng() * 1.2) * Math.PI;
+  const waveAmp = 0.05 + rng() * 0.07;
+  const burstCenter = 0.66 + rng() * 0.22;
   const burstAmp = horse.style === 'oikomi' || horse.style === 'sashi'
-    ? 0.09 + rng() * 0.10
-    : 0.03 + rng() * 0.07;
+    ? 0.06 + rng() * 0.08
+    : 0.02 + rng() * 0.05;
+  const gateBreakDelta = (rng() - 0.5) * 0.14; // ±0.07 on start
 
   // Compute raw positive velocities on grid [0..SAMPLE_STEPS]
   const velocities = new Float64Array(SAMPLE_STEPS + 1);
@@ -379,8 +408,20 @@ function buildHorseTrack(horse, finalRank, finishTime, prevFinishTime, rng) {
     const base = styleDef.paceCurve(u);
     const wave = waveAmp * Math.sin(Math.PI * u) * Math.sin(freq * u + phase);
     const burst = burstAmp * Math.exp(-Math.pow((u - burstCenter) / 0.14, 2));
+    const gateBreak = i <= 14 ? gateBreakDelta * (1 - i / 14) : 0;
+
+    // Late-straight rivalry choreography for down-to-the-wire battles
+    let rivalry = 0;
+    if (finalRank === 1) {
+      rivalry = 0.12 * Math.exp(-Math.pow((u - 0.93) / 0.09, 2));
+    } else if (finalRank === 2) {
+      rivalry = 0.12 * Math.exp(-Math.pow((u - 0.84) / 0.11, 2));
+    } else if (finalRank === 3) {
+      rivalry = 0.09 * Math.exp(-Math.pow((u - 0.88) / 0.12, 2));
+    }
+
     // Clamp velocity strictly positive so no horse ever moves backward
-    velocities[i] = Math.max(0.28, base + wave + burst);
+    velocities[i] = Math.max(0.35, base + wave + burst + gateBreak + rivalry);
   }
 
   // Integrate using trapezoidal rule & normalize so samples[SAMPLE_STEPS] === 1.0
@@ -406,6 +447,13 @@ function buildHorseTrack(horse, finalRank, finishTime, prevFinishTime, rng) {
   );
 
   const marginFromPrev = finalRank === 1 ? 0 : Math.max(0, finishTime - prevFinishTime);
+  const marginFromWinner = finalRank === 1 ? 0 : finishTime - WINNER_FINISH_TIME;
+  const realTimeSec = winnerRealTime + marginFromWinner;
+
+  // Authentic Tokyo turf 1600m 上がり3F (last 600m split from progress 0.625 to 1.0)
+  const u1000 = findNormalizedTimeAtProgress(samples, 0.625);
+  const rawLast3F = (1 - u1000) * finishTime * (winnerRealTime / WINNER_FINISH_TIME);
+  const last3F = Math.round(Math.max(31.8, Math.min(38.5, rawLast3F)) * 10) / 10;
 
   return {
     id: horse.id,
@@ -416,7 +464,11 @@ function buildHorseTrack(horse, finalRank, finishTime, prevFinishTime, rng) {
     coat: horse.coat,
     finalRank,
     finishTime,
-    marginFromWinner: finalRank === 1 ? 0 : finishTime - WINNER_FINISH_TIME,
+    realTimeSec,
+    realTimeLabel: formatRaceTime(realTimeSec),
+    last3F,
+    fastest3F: false,
+    marginFromWinner,
     marginFromPrev,
     marginLabel: finalRank === 1 ? '1着' : formatMargin(marginFromPrev),
     samples,
@@ -448,14 +500,15 @@ export function evaluateHorseProgress(track, t) {
 }
 
 /**
- * Build dynamic Japanese live race commentary events tuned to the actual running order.
+ * Build dynamic Japanese JRA-style live race commentary tuned to close-battle drama.
  */
 function buildCommentaryEvents(sim, pickedHorseId) {
-  const { tracks, finishOrder, totalFinishers } = sim;
+  const { tracks, finishOrder, totalFinishers, isPhotoFinish } = sim;
   const byId = new Map(tracks.map((tr) => [tr.id, tr]));
   const picked = byId.get(pickedHorseId) || null;
   const winner = byId.get(finishOrder[0]);
   const runnerUp = finishOrder[1] ? byId.get(finishOrder[1]) : null;
+  const third = finishOrder[2] ? byId.get(finishOrder[2]) : null;
 
   const leaderAt = (t) => {
     let best = tracks[0];
@@ -478,58 +531,65 @@ function buildCommentaryEvents(sim, pickedHorseId) {
     return sorted.findIndex((tr) => tr.id === horseId) + 1;
   };
 
-  const lStart = leaderAt(1.6);
-  const lMid = leaderAt(5.0);
-  const lTurn = leaderAt(8.3);
-  const lStretch = leaderAt(10.6);
-  const lClimax = leaderAt(12.0);
-  const pickTurnRank = picked ? rankOfAt(picked.id, 8.3) : 0;
-  const pickStretchRank = picked ? rankOfAt(picked.id, 10.6) : 0;
+  const lStart = leaderAt(1.8);
+  const lMid = leaderAt(5.2);
+  const lTurn = leaderAt(8.6);
+  const lStretch = leaderAt(11.1);
+  const pickTurnRank = picked ? rankOfAt(picked.id, 8.6) : 0;
+  const pickStretchRank = picked ? rankOfAt(picked.id, 11.1) : 0;
 
   const pickStretchNote = picked
     ? pickStretchRank === 1
-      ? `本命${picked.name}が先頭で押し切るか！`
+      ? `本命${picked.name}が先頭！後ろから各馬が迫る！`
       : pickStretchRank <= 3
-        ? `本命${picked.name}、${pickStretchRank}番手から脚を伸ばす！`
-        : `${picked.name}、大外から届くか！`
+        ? `本命${picked.name}も${pickStretchRank}番手で圏内だ！`
+        : `${picked.name}、大外から一気に脚を伸ばす！`
     : '';
 
-  const goalText = runnerUp && runnerUp.marginFromPrev < 0.08
-    ? `ゴーーール！！大接戦を制したのは${winner.gate}番${winner.name}！`
-    : runnerUp && runnerUp.marginFromPrev > 0.55
-      ? `ゴーーール！！${winner.gate}番${winner.name}、堂々のぶっちぎり優勝！`
+  const goalText = isPhotoFinish && runnerUp
+    ? `ゴーーールイン！！${winner.name}と${runnerUp.name}、鼻面の争い！写真判定級の大接戦（${winner.realTimeLabel}）！`
+    : runnerUp
+      ? `ゴーーール！！大叩き合いを制したのは${winner.gate}番${winner.name}（${winner.realTimeLabel}）！`
       : `ゴーーール！！勝ったのは${winner.gate}番${winner.name}！`;
+
+  const climaxText = runnerUp && third
+    ? `${winner.name}！${runnerUp.name}！外から${third.name}も来た！並んだ！大接戦だ！！`
+    : runnerUp
+      ? `内から${winner.name}、外から${runnerUp.name}！馬体が合った！どっちだ！！`
+      : `残りわずか！${winner.name}が先頭でゴール板を駆け抜ける！`;
 
   return [
     {
       time: 0.0,
-      text: `ゲートが開いた！各馬一斉にスタート！`,
+      text: 'ゲートが開いた！まずまず揃ったスタート、各馬一斉に飛び出した！',
     },
     {
-      time: 1.6,
-      text: `まず飛び出したのは${lStart.gate}番${lStart.name}！好ダッシュを決めました！`,
+      time: 1.8,
+      text: `好スタートは${lStart.gate}番${lStart.name}！先手をうかがいますが、すぐ後ろに各馬がびっしり！`,
     },
     {
-      time: 4.8,
-      text: `向こう正面へ。先頭は${lMid.gate}番${lMid.name}、馬群は縦長で進みます。`,
+      time: 5.2,
+      text: `向こう正面600m通過！先頭は${lMid.gate}番${lMid.name}、馬群は一団で息詰まる攻防！`,
     },
     {
-      time: 8.1,
+      time: 8.6,
       text: picked
-        ? `第4コーナーをカーブ！先頭は${lTurn.name}！${picked.name}は現在${pickTurnRank}番手！`
-        : `第4コーナーをカーブして、各馬いよいよ最後の直線へ！先頭は${lTurn.name}！`,
+        ? `3〜4コーナー中間！馬群がぐっと凝縮！先頭${lTurn.name}、${picked.name}は現在${pickTurnRank}番手！`
+        : `第4コーナーをカーブして馬群一団！いよいよ最後の直線へ！先頭は${lTurn.name}！`,
     },
     {
-      time: 10.3,
-      text: `残り200m！${lStretch.name}が粘る！${pickStretchNote}`.trim(),
+      time: 10.6,
+      text: `最後の直線400m！${lStretch.name}を先頭に横一線の叩き合い！${pickStretchNote}`.trim(),
     },
     {
-      time: 11.8,
+      time: 12.1,
       text: picked && picked.id === winner.id
-        ? `きたきたきたー！${winner.name}が力強く抜け出す！！`
-        : picked && winner.id !== picked.id && runnerUp && runnerUp.id === picked.id
-          ? `内から${winner.name}、外から${picked.name}！並んだ！大接戦だ！！`
-          : `残りわずか！${lClimax.name}が先頭でゴール板を駆け抜けるか！`,
+        ? `残り200m！きたきた！${winner.name}が脚を伸ばす！${runnerUp ? `${runnerUp.name}とビッシリ並んだ！` : ''}`
+        : `残り200m！${lStretch.name}が粘る！外から差し勢が殺到、激しい追い比べ！`,
+    },
+    {
+      time: 13.3,
+      text: climaxText,
     },
     {
       time: WINNER_FINISH_TIME,
@@ -539,7 +599,8 @@ function buildCommentaryEvents(sim, pickedHorseId) {
 }
 
 /**
- * Generates a full race simulation object with exact odds-driven finish order
+ * Generates a full race simulation object with exact odds-driven finish order,
+ * ultra-tight photo-finish margins, realistic JRA race clock & 上がり3F splits,
  * and guaranteed smooth, monotonic trajectories.
  */
 export function generateRaceSimulation(horses, pickedHorseId = null, rng = Math.random) {
@@ -555,7 +616,10 @@ export function generateRaceSimulation(horses, pickedHorseId = null, rng = Math.
   const finishOrder = sampleFinishOrder(safeHorses, rng);
   const horseById = new Map(safeHorses.map((h) => [h.id, h]));
 
-  // Decide dramatic gap archetype for 1st vs 2nd place
+  // Authentic Tokyo Turf 1600m winner clock (1:32.2 〜 1:33.8)
+  const winnerRealTime = 92.2 + rng() * 1.6;
+
+  // Tight, nail-biting finish margin archetype (1馬身 ≈ 0.18s)
   const dramaRoll = rng();
   const tracks = [];
   let prevFinishTime = WINNER_FINISH_TIME;
@@ -566,29 +630,45 @@ export function generateRaceSimulation(horses, pickedHorseId = null, rng = Math.
     if (rank === 1) {
       finishTime = WINNER_FINISH_TIME;
     } else if (rank === 2) {
-      if (dramaRoll < 0.34) {
-        // Photo finish!
-        finishTime = prevFinishTime + 0.012 + rng() * 0.05;
-      } else if (dramaRoll < 0.78) {
-        // Exciting close duel
-        finishTime = prevFinishTime + 0.08 + rng() * 0.22;
+      if (dramaRoll < 0.58) {
+        // Photo finish! ハナ / アタマ
+        finishTime = prevFinishTime + 0.008 + rng() * 0.034;
+      } else if (dramaRoll < 0.90) {
+        // Furious stretch duel: クビ / 1/2馬身
+        finishTime = prevFinishTime + 0.042 + rng() * 0.055;
       } else {
-        // Clear victory
-        finishTime = prevFinishTime + 0.34 + rng() * 0.36;
+        // Hard-fought battle: 1/2馬身 〜 1馬身
+        finishTime = prevFinishTime + 0.100 + rng() * 0.075;
       }
+    } else if (rank === 3) {
+      // Blanket 3-way rush
+      finishTime = prevFinishTime + 0.012 + rng() * 0.075;
     } else {
-      finishTime = prevFinishTime + 0.05 + rng() * 0.26;
+      // Cohesive realistic pack
+      finishTime = prevFinishTime + 0.025 + rng() * 0.105;
     }
 
-    tracks.push(buildHorseTrack(horseById.get(horseId), rank, finishTime, prevFinishTime, rng));
+    tracks.push(
+      buildHorseTrack(horseById.get(horseId), rank, finishTime, prevFinishTime, winnerRealTime, rng)
+    );
     prevFinishTime = finishTime;
   });
+
+  // Mark fastest 上がり3F
+  const minLast3F = tracks.reduce((min, tr) => Math.min(min, tr.last3F), Infinity);
+  for (const tr of tracks) {
+    tr.fastest3F = Math.abs(tr.last3F - minLast3F) < 1e-6;
+  }
+
+  const runnerUpTrack = tracks.find((tr) => tr.finalRank === 2) || null;
+  const isPhotoFinish = Boolean(runnerUpTrack && runnerUpTrack.marginFromPrev < 0.065);
+  const photoMarginLabel = runnerUpTrack ? runnerUpTrack.marginLabel : '';
 
   // Sort tracks by gate number for predictable lane rendering order
   tracks.sort((a, b) => a.gate - b.gate);
 
   const lastFinishTime = prevFinishTime;
-  const totalDuration = Math.max(WINNER_FINISH_TIME + COAST_OUT_DURATION, lastFinishTime + 0.9);
+  const totalDuration = Math.max(WINNER_FINISH_TIME + COAST_OUT_DURATION, lastFinishTime + 0.95);
 
   const sim = {
     horses: safeHorses,
@@ -597,6 +677,10 @@ export function generateRaceSimulation(horses, pickedHorseId = null, rng = Math.
     winnerId: finishOrder[0],
     totalFinishers: finishOrder.length,
     winnerFinishTime: WINNER_FINISH_TIME,
+    winnerRealTime,
+    fastest3F: minLast3F,
+    isPhotoFinish,
+    photoMarginLabel,
     lastFinishTime,
     totalDuration,
     tracks,
@@ -619,7 +703,7 @@ export function getRaceSnapshot(sim, t) {
     const prevProgress = evaluateHorseProgress(track, Math.max(0, clampedT - dt));
     const speed = clampedT > 0 ? (progress - prevProgress) / Math.min(dt, clampedT) : 0;
     const finished = clampedT >= track.finishTime - 1e-6;
-    const surging = !finished && progress >= 0.62 && speed >= 0.086;
+    const surging = !finished && progress >= 0.62 && speed >= 0.074;
     return {
       id: track.id,
       gate: track.gate,
@@ -632,6 +716,9 @@ export function getRaceSnapshot(sim, t) {
       surging,
       finished,
       finishTime: track.finishTime,
+      realTimeLabel: track.realTimeLabel,
+      last3F: track.last3F,
+      fastest3F: track.fastest3F,
       finalRank: track.finalRank,
       marginLabel: track.marginLabel,
     };
@@ -655,6 +742,11 @@ export function getRaceSnapshot(sim, t) {
 
   const leaderProgress = rankings.length > 0 ? rankings[0].progress : 0;
   const remainingMeters = Math.max(0, Math.round((1 - leaderProgress) * RACE_DISTANCE_METERS));
+  const winnerCrossed = clampedT >= sim.winnerFinishTime - 1e-5;
+  const photoFinishZone = Boolean(sim.isPhotoFinish && leaderProgress >= 0.962 && !winnerCrossed);
+
+  const clockSec = Math.min(clampedT, sim.winnerFinishTime) * (sim.winnerRealTime / sim.winnerFinishTime);
+  const displayClockLabel = formatRaceTime(clockSec);
 
   let commentary = 'ゲートイン完了！発走をお待ちください。';
   if (clampedT > 0 || sim.commentaryEvents.length > 0) {
@@ -677,10 +769,12 @@ export function getRaceSnapshot(sim, t) {
     phase,
     leaderProgress,
     remainingMeters,
+    displayClockLabel,
+    photoFinishZone,
     commentary,
     states,
     rankings,
     allFinished: clampedT >= sim.lastFinishTime - 1e-5,
-    winnerCrossed: clampedT >= sim.winnerFinishTime - 1e-5,
+    winnerCrossed,
   };
 }

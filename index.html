@@ -86,7 +86,7 @@
       <aside class="card slip-section" aria-labelledby="slip-heading">
         <div class="section-head">
           <h2 id="slip-heading" class="section-title">勝馬投票券・発走</h2>
-          <span id="lock-indicator" class="section-meta" hidden>金額ロック中</span>
+          <span id="lock-indicator" class="lock-pill" hidden>千円固定</span>
         </div>
 
         <div class="field-group">
@@ -104,27 +104,33 @@
 
         <div class="field-group">
           <label for="bet-amount-input" class="field-label">掛け金（基本お年玉額）</label>
-          <div id="bet-chips" class="bet-chips" role="group" aria-label="掛け金プリセット">
-            <button type="button" class="btn-chip bet-chip" data-bet="500">¥500</button>
-            <button type="button" class="btn-chip bet-chip" data-bet="1000">¥1,000</button>
-            <button type="button" class="btn-chip bet-chip" data-bet="2000">¥2,000</button>
-            <button type="button" class="btn-chip bet-chip" data-bet="3000">¥3,000</button>
-            <button type="button" class="btn-chip bet-chip" data-bet="5000">¥5,000</button>
+          <div id="bet-locked-display" class="bet-locked-display" hidden>
+            <span class="bet-locked-amount tabular">¥1,000</span>
+            <span class="bet-locked-note">（固定）</span>
           </div>
-          <div class="yen-input-wrap">
-            <span class="yen-prefix" aria-hidden="true">¥</span>
-            <input
-              id="bet-amount-input"
-              name="betAmount"
-              type="number"
-              class="text-input num-input"
-              min="100"
-              max="100000"
-              step="100"
-              inputmode="numeric"
-              required
-              aria-describedby="bet-error bet-rule-hint"
-            >
+          <div id="bet-editable-wrap">
+            <div id="bet-chips" class="bet-chips" role="group" aria-label="掛け金プリセット">
+              <button type="button" class="btn-chip bet-chip" data-bet="500">¥500</button>
+              <button type="button" class="btn-chip bet-chip" data-bet="1000">¥1,000</button>
+              <button type="button" class="btn-chip bet-chip" data-bet="2000">¥2,000</button>
+              <button type="button" class="btn-chip bet-chip" data-bet="3000">¥3,000</button>
+              <button type="button" class="btn-chip bet-chip" data-bet="5000">¥5,000</button>
+            </div>
+            <div class="yen-input-wrap">
+              <span class="yen-prefix" aria-hidden="true">¥</span>
+              <input
+                id="bet-amount-input"
+                name="betAmount"
+                type="number"
+                class="text-input num-input"
+                min="100"
+                max="100000"
+                step="100"
+                inputmode="numeric"
+                required
+                aria-describedby="bet-error bet-rule-hint"
+              >
+            </div>
           </div>
           <p id="bet-error" class="field-error" role="alert" hidden></p>
           <p id="bet-rule-hint" class="field-hint"></p>
@@ -181,8 +187,9 @@
               <th>着</th>
               <th>枠</th>
               <th>馬名</th>
-              <th>オッズ</th>
+              <th>タイム</th>
               <th>着差</th>
+              <th>上り3F</th>
             </tr>
           </thead>
           <tbody id="arrival-tbody"></tbody>
@@ -332,7 +339,7 @@
       </div>
 
       <div class="result-arrival">
-        <h2 class="result-subhead">レース結果（上位＆全着順）</h2>
+        <h2 class="result-subhead">レース結果（上位＆全着順）<span id="result-photo-badge" class="photo-finish-pill" hidden>写真判定</span></h2>
         <div id="result-podium" class="result-podium"></div>
         <div class="table-wrap result-table-wrap">
           <table class="data-table compact-table">
@@ -341,6 +348,7 @@
                 <th>着</th>
                 <th>枠</th>
                 <th>馬名</th>
+                <th>タイム</th>
                 <th>着差</th>
               </tr>
             </thead>

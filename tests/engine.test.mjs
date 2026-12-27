@@ -11,6 +11,7 @@ import {
   generateRaceSimulation,
   evaluateHorseProgress,
   formatMargin,
+  formatRaceTime,
   getRaceSnapshot,
 } from '../src/engine.js';
 
@@ -203,6 +204,8 @@ test('computeHostStats computes finite expected values and valid payout bounds',
 });
 
 test('all presets have distinct odds between 1.5x and 5.0x for 1000 yen bets', () => {
+  assert.equal(DEFAULT_RULES.defaultBet, 1000);
+  assert.equal(DEFAULT_RULES.lockBet, true);
   for (const preset of PRESETS) {
     const oddsSet = new Set();
     for (const h of preset.horses) {
@@ -214,6 +217,29 @@ test('all presets have distinct odds between 1.5x and 5.0x for 1000 yen bets', (
       assert.ok(payout.amount >= 1500 && payout.amount <= 5000);
     }
   }
+});
+
+test('realistic tight finishes keep runner-up within 0.20s with valid JRA clocks and last3F', () => {
+  assert.equal(formatRaceTime(92.64), '1:32.6');
+  assert.equal(formatRaceTime(60.0), '1:00.0');
+  const horses = PRESETS[0].horses;
+  const rng = createRng(999111);
+
+  let photoCount = 0;
+  for (let run = 0; run < 50; run++) {
+    const sim = generateRaceSimulation(horses, horses[0].id, rng);
+    const runnerUp = sim.tracks.find((tr) => tr.finalRank === 2);
+    assert.ok(runnerUp.marginFromPrev > 0 && runnerUp.marginFromPrev <= 0.20, `Run ${run}: runner-up gap ${runnerUp.marginFromPrev}`);
+    if (sim.isPhotoFinish) photoCount++;
+    assert.equal(sim.tracks.filter((tr) => tr.fastest3F).length >= 1, true);
+    for (const tr of sim.tracks) {
+      assert.match(tr.realTimeLabel, /^1:3[2-6]\.\d$/);
+      assert.ok(Number.isFinite(tr.last3F) && tr.last3F >= 31.8 && tr.last3F <= 38.5);
+    }
+    const midSnap = getRaceSnapshot(sim, sim.winnerFinishTime * 0.5);
+    assert.match(midSnap.displayClockLabel, /^0:\d\d\.\d$/);
+  }
+  assert.ok(photoCount >= 15, `Expected frequent photo finishes, got ${photoCount}/50`);
 });
 
 test('formatMargin maps time gaps to authentic Japanese racing margins', () => {
