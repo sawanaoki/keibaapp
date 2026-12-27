@@ -1114,7 +1114,7 @@ class OtoshidamaApp {
       id: `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       gate: nextGate,
       name: `シンシュンホース${nextGate}`,
-      odds: 10.0,
+      odds: 3.5,
       style,
       coat,
     });

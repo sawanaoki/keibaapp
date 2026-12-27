@@ -20,7 +20,7 @@ const VALID_ROUNDING = new Set(['ceil100', 'round100', 'exact']);
 
 export function createDefaultState() {
   return {
-    version: 2,
+    version: 3,
     horses: clonePresetHorses('newyear'),
     rules: { ...DEFAULT_RULES },
     soundEnabled: true,
@@ -90,6 +90,27 @@ function sanitizeHistory(rawHistory) {
     }));
 }
 
+const LEGACY_ODDS_MAP = {
+  'h-1': { old: 2.2, next: 1.5 },
+  'h-2': { old: 3.4, next: 2.0 },
+  'h-3': { old: 4.8, next: 2.5 },
+  'h-4': { old: 7.5, next: 3.2 },
+  'h-5': { old: 12.0, next: 4.0 },
+  'h-6': { old: 24.0, next: 5.0 },
+  'u-1': { old: 2.4, next: 1.5 },
+  'u-2': { old: 3.8, next: 1.8 },
+  'u-3': { old: 5.5, next: 2.2 },
+  'u-4': { old: 8.2, next: 2.6 },
+  'u-5': { old: 13.5, next: 3.0 },
+  'u-6': { old: 21.0, next: 3.6 },
+  'u-7': { old: 33.0, next: 4.3 },
+  'u-8': { old: 50.0, next: 5.0 },
+  'k-1': { old: 1.8, next: 1.5 },
+  'k-2': { old: 2.6, next: 2.2 },
+  'k-3': { old: 4.2, next: 3.3 },
+  'k-4': { old: 6.8, next: 5.0 },
+};
+
 export function loadState() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -97,21 +118,31 @@ export function loadState() {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return createDefaultState();
     const prevVersion = Number(parsed.version) || 1;
+    const horses = sanitizeHorses(parsed.horses);
     const rules = sanitizeRules(parsed.rules);
     let migrated = false;
-    if (prevVersion < 2 && (rules.maxPayout === 0 || rules.maxPayout > 5000)) {
+    if (prevVersion < 3 && (rules.maxPayout === 0 || rules.maxPayout > 5000)) {
       rules.maxPayout = 5000;
       migrated = true;
     }
+    if (prevVersion < 3) {
+      for (const h of horses) {
+        const entry = LEGACY_ODDS_MAP[h.id];
+        if (entry && Math.abs(h.odds - entry.old) < 1e-6) {
+          h.odds = entry.next;
+          migrated = true;
+        }
+      }
+    }
     const loaded = {
-      version: 2,
-      horses: sanitizeHorses(parsed.horses),
+      version: 3,
+      horses,
       rules,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
       history: sanitizeHistory(parsed.history),
       roundNumber: Math.max(1, Math.round(Number(parsed.roundNumber) || 1)),
     };
-    if (migrated || prevVersion < 2) {
+    if (migrated || prevVersion < 3) {
       saveState(loaded);
     }
     return loaded;
@@ -123,7 +154,7 @@ export function loadState() {
 export function saveState(state) {
   try {
     const payload = {
-      version: 2,
+      version: 3,
       horses: sanitizeHorses(state.horses),
       rules: sanitizeRules(state.rules),
       soundEnabled: Boolean(state.soundEnabled),

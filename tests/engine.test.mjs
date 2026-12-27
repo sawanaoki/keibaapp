@@ -191,16 +191,29 @@ test('calculatePayout handles win/loss, rounding modes, max cap, and consolation
 
 test('computeHostStats computes finite expected values and valid payout bounds', () => {
   const horses = PRESETS[0].horses;
-  const rules = { defaultBet: 1000, consolationPrize: 500, maxPayout: 10000, roundingMode: 'ceil100' };
-  const stats = computeHostStats(horses, rules);
+  const stats = computeHostStats(horses, DEFAULT_RULES);
 
   assert.equal(stats.perHorse.length, horses.length);
   assert.equal(stats.minPayout, 500);
-  assert.equal(stats.maxPayout, 10000);
+  assert.equal(stats.maxPayout, 5000);
   assert.ok(Number.isFinite(stats.avgExpectedValue));
   assert.ok(stats.avgExpectedValue >= stats.minPayout && stats.avgExpectedValue <= stats.maxPayout);
   assert.ok(stats.favoriteExpectedValue > 500);
   assert.ok(stats.longshotExpectedValue > 500);
+});
+
+test('all presets have distinct odds between 1.5x and 5.0x for 1000 yen bets', () => {
+  for (const preset of PRESETS) {
+    const oddsSet = new Set();
+    for (const h of preset.horses) {
+      assert.ok(h.odds >= 1.5 && h.odds <= 5.0, `${preset.id}/${h.id} odds out of range: ${h.odds}`);
+      assert.ok(!oddsSet.has(h.odds), `${preset.id} has duplicate odds: ${h.odds}`);
+      oddsSet.add(h.odds);
+      const payout = calculatePayout({ betAmount: 1000, odds: h.odds, won: true, ...DEFAULT_RULES });
+      assert.equal(payout.capped, false, `${preset.id}/${h.id} should fit under 5000 yen cap`);
+      assert.ok(payout.amount >= 1500 && payout.amount <= 5000);
+    }
+  }
 });
 
 test('formatMargin maps time gaps to authentic Japanese racing margins', () => {
