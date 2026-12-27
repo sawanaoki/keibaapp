@@ -124,13 +124,27 @@ export const PRESETS = [
   },
 ];
 
+export const PICKED_WIN_BOOST_OPTIONS = [
+  { value: 1, label: 'オフ（オッズ通りのガチ確率）' },
+  { value: 2.5, label: 'すこし勝ちやすい（×2.5）' },
+  { value: 4.5, label: 'お年玉仕様・勝ちやすい（×4.5・標準）' },
+  { value: 8, label: '超接待・かなり勝ちやすい（×8.0）' },
+];
+
 export const DEFAULT_RULES = {
   defaultBet: 1000,
   consolationPrize: 500,
   maxPayout: 5000,
   roundingMode: 'ceil100',
   lockBet: true,
+  pickedWinBoost: 4.5,
 };
+
+export function sanitizePickedWinBoost(raw) {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 1) return DEFAULT_RULES.pickedWinBoost;
+  return Math.round(Math.max(1, Math.min(20, num)) * 10) / 10;
+}
 
 export function clonePresetHorses(presetId = 'newyear') {
   const preset = PRESETS.find((p) => p.id === presetId) || PRESETS[0];
@@ -156,20 +170,32 @@ export function sanitizeHorseName(raw, fallback = 'ウマ') {
 }
 
 /**
- * Returns implied win probabilities p_i = (1 / odds_i) / Σ(1 / odds_j)
- * both as an ordered array of numbers and via helper lookup.
+ * Returns implied win probabilities p_i = w_i / Σw_j where w_i = (1 / odds_i),
+ * optionally multiplying pickedHorseId's weight by pickedWinBoost for Otoshidama mode.
  */
-export function computeWinProbabilities(horses) {
+export function computeWinProbabilities(horses, pickedHorseId = null, pickedWinBoost = 1) {
   const map = new Map();
   if (!Array.isArray(horses) || horses.length === 0) {
     return map;
   }
-  const weights = horses.map((h) => 1 / sanitizeOdds(h.odds));
+  const boost = pickedHorseId ? sanitizePickedWinBoost(pickedWinBoost) : 1;
+  const weights = horses.map((h) => {
+    const base = 1 / sanitizeOdds(h.odds);
+    return pickedHorseId && h.id === pickedHorseId ? base * boost : base;
+  });
   const sum = weights.reduce((acc, w) => acc + w, 0);
   horses.forEach((h, i) => {
     map.set(h.id, sum > 0 ? weights[i] / sum : 1 / horses.length);
   });
   return map;
+}
+
+/**
+ * Returns the win probability for horseId when selected as the player's picked favorite.
+ */
+export function computePickedWinProbability(horses, horseId, pickedWinBoost = DEFAULT_RULES.pickedWinBoost) {
+  if (!horseId) return 0;
+  return computeWinProbabilities(horses, horseId, pickedWinBoost).get(horseId) || 0;
 }
 
 /**
@@ -252,14 +278,16 @@ export function calculatePayout({
  * Host expected-value analysis for given horse roster & Otoshidama rules.
  */
 export function computeHostStats(horses, rules = DEFAULT_RULES) {
-  const probs = computeWinProbabilities(horses);
+  const pickedWinBoost = sanitizePickedWinBoost(rules.pickedWinBoost);
+  const baseProbs = computeWinProbabilities(horses);
   const betAmount = Math.max(100, Math.round(Number(rules.defaultBet) || DEFAULT_RULES.defaultBet));
   const consolationPrize = Math.max(0, Math.round(Number(rules.consolationPrize) || 0));
   const maxPayout = Math.max(0, Math.round(Number(rules.maxPayout) || 0));
   const roundingMode = rules.roundingMode || 'ceil100';
 
   const perHorse = horses.map((h) => {
-    const probability = probs.get(h.id) || 0;
+    const baseProbability = baseProbs.get(h.id) || 0;
+    const probability = computePickedWinProbability(horses, h.id, pickedWinBoost);
     const winRes = calculatePayout({
       betAmount,
       odds: h.odds,
@@ -274,6 +302,7 @@ export function computeHostStats(horses, rules = DEFAULT_RULES) {
       name: h.name,
       gate: h.gate,
       odds: sanitizeOdds(h.odds),
+      baseProbability,
       probability,
       winPayout: winRes.amount,
       capped: winRes.capped,
@@ -284,11 +313,14 @@ export function computeHostStats(horses, rules = DEFAULT_RULES) {
   if (perHorse.length === 0) {
     return {
       perHorse: [],
+      pickedWinBoost,
       minPayout: consolationPrize,
       maxPayout: consolationPrize,
       avgExpectedValue: consolationPrize,
       favoriteExpectedValue: consolationPrize,
       longshotExpectedValue: consolationPrize,
+      favoriteWinRate: 0,
+      longshotWinRate: 0,
     };
   }
 
@@ -298,23 +330,32 @@ export function computeHostStats(horses, rules = DEFAULT_RULES) {
 
   return {
     perHorse,
+    pickedWinBoost,
     minPayout: Math.min(...allPossiblePayouts),
     maxPayout: Math.max(...allPossiblePayouts),
     avgExpectedValue,
     favoriteExpectedValue: sortedByOdds[0].expectedValue,
     longshotExpectedValue: sortedByOdds[sortedByOdds.length - 1].expectedValue,
+    favoriteWinRate: sortedByOdds[0].probability,
+    longshotWinRate: sortedByOdds[sortedByOdds.length - 1].probability,
   };
 }
 
 /**
  * Plackett-Luce weighted sampling without replacement using weight w_i = 1 / odds_i.
- * Guarantees 1st-place win probability equals (1 / odds_i) / Σ(1 / odds_j).
+ * When options.pickedHorseId and options.pickedWinBoost are given, boosts the picked horse's weight
+ * so its 1st-place win probability equals computePickedWinProbability and it stays competitive on losses.
  */
-export function sampleFinishOrder(horses, rng = Math.random) {
-  const pool = horses.map((h) => ({
-    id: h.id,
-    weight: 1 / sanitizeOdds(h.odds),
-  }));
+export function sampleFinishOrder(horses, rng = Math.random, options = {}) {
+  const pickedHorseId = options?.pickedHorseId ?? null;
+  const boost = pickedHorseId ? sanitizePickedWinBoost(options?.pickedWinBoost ?? 1) : 1;
+  const pool = horses.map((h) => {
+    const base = 1 / sanitizeOdds(h.odds);
+    return {
+      id: h.id,
+      weight: pickedHorseId && h.id === pickedHorseId ? base * boost : base,
+    };
+  });
   const order = [];
 
   while (pool.length > 0) {
@@ -603,7 +644,7 @@ function buildCommentaryEvents(sim, pickedHorseId) {
  * ultra-tight photo-finish margins, realistic JRA race clock & 上がり3F splits,
  * and guaranteed smooth, monotonic trajectories.
  */
-export function generateRaceSimulation(horses, pickedHorseId = null, rng = Math.random) {
+export function generateRaceSimulation(horses, pickedHorseId = null, rng = Math.random, options = {}) {
   const safeHorses = horses.map((h, idx) => ({
     id: h.id || `horse-${idx + 1}`,
     gate: Number(h.gate) || idx + 1,
@@ -613,7 +654,10 @@ export function generateRaceSimulation(horses, pickedHorseId = null, rng = Math.
     coat: h.coat || 'bay',
   }));
 
-  const finishOrder = sampleFinishOrder(safeHorses, rng);
+  const pickedWinBoost = pickedHorseId
+    ? sanitizePickedWinBoost(options?.pickedWinBoost ?? DEFAULT_RULES.pickedWinBoost)
+    : 1;
+  const finishOrder = sampleFinishOrder(safeHorses, rng, { pickedHorseId, pickedWinBoost });
   const horseById = new Map(safeHorses.map((h) => [h.id, h]));
 
   // Authentic Tokyo Turf 1600m winner clock (1:32.2 〜 1:33.8)
@@ -673,6 +717,7 @@ export function generateRaceSimulation(horses, pickedHorseId = null, rng = Math.
   const sim = {
     horses: safeHorses,
     pickedHorseId,
+    pickedWinBoost,
     finishOrder,
     winnerId: finishOrder[0],
     totalFinishers: finishOrder.length,

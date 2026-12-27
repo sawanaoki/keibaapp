@@ -10,6 +10,7 @@ import {
   calculatePayout,
   clonePresetHorses,
   computeHostStats,
+  computePickedWinProbability,
   computePopularityRanks,
   computeWinProbabilities,
   generateRaceSimulation,
@@ -19,6 +20,7 @@ import {
   getWakuColor,
   sanitizeHorseName,
   sanitizeOdds,
+  sanitizePickedWinBoost,
 } from './engine.js';
 import { createDefaultState, loadState, saveState } from './storage.js';
 import { RaceAudio } from './audio.js';
@@ -166,6 +168,7 @@ class OtoshidamaApp {
       ruleConsolation: document.getElementById('rule-consolation'),
       ruleMaxPayout: document.getElementById('rule-max-payout'),
       ruleRounding: document.getElementById('rule-rounding'),
+      rulePickedBoost: document.getElementById('rule-picked-boost'),
       ruleLockBet: document.getElementById('rule-lock-bet'),
       evAvg: document.getElementById('ev-avg'),
       evMin: document.getElementById('ev-min'),
@@ -282,8 +285,10 @@ class OtoshidamaApp {
         consolationPrize: Math.max(0, Math.min(100000, Math.round(Number(this.dom.ruleConsolation.value) || 0))),
         maxPayout: Math.max(0, Math.min(500000, Math.round(Number(this.dom.ruleMaxPayout.value) || 0))),
         roundingMode: this.dom.ruleRounding.value || 'ceil100',
+        pickedWinBoost: sanitizePickedWinBoost(this.dom.rulePickedBoost.value),
         lockBet: Boolean(this.dom.ruleLockBet.checked),
       };
+      this.updateEditorProbabilities();
       this.renderEvSummary();
     };
 
@@ -292,6 +297,7 @@ class OtoshidamaApp {
       this.dom.ruleConsolation,
       this.dom.ruleMaxPayout,
       this.dom.ruleRounding,
+      this.dom.rulePickedBoost,
       this.dom.ruleLockBet,
     ]) {
       input.addEventListener('input', onRuleChange);
@@ -650,7 +656,9 @@ class OtoshidamaApp {
     this.audio.ensureContext();
     this.clearTimers();
 
-    this.sim = generateRaceSimulation(this.state.horses, picked.id);
+    this.sim = generateRaceSimulation(this.state.horses, picked.id, Math.random, {
+      pickedWinBoost: this.state.rules.pickedWinBoost,
+    });
     this.simTime = 0;
     this.isPaused = false;
     this.stretchCuePlayed = false;
@@ -1043,12 +1051,16 @@ class OtoshidamaApp {
     this.dom.ruleConsolation.value = String(this.draftRules.consolationPrize);
     this.dom.ruleMaxPayout.value = String(this.draftRules.maxPayout);
     this.dom.ruleRounding.value = this.draftRules.roundingMode;
+    const boostVal = String(sanitizePickedWinBoost(this.draftRules.pickedWinBoost));
+    const hasOption = [...this.dom.rulePickedBoost.options].some((opt) => opt.value === boostVal);
+    this.dom.rulePickedBoost.value = hasOption ? boostVal : String(DEFAULT_RULES.pickedWinBoost);
     this.dom.ruleLockBet.checked = Boolean(this.draftRules.lockBet);
   }
 
   renderEditorRows() {
     this.dom.editorRows.replaceChildren();
-    const probs = computeWinProbabilities(this.draftHorses);
+    const baseProbs = computeWinProbabilities(this.draftHorses);
+    const boost = sanitizePickedWinBoost(this.draftRules?.pickedWinBoost);
     const canRemove = this.draftHorses.length > 2;
     this.dom.addHorseBtn.disabled = this.draftHorses.length >= 8;
     this.dom.editorCountHint.textContent = `現在 ${this.draftHorses.length}頭（2〜8頭まで設定可能）`;
@@ -1129,7 +1141,12 @@ class OtoshidamaApp {
         horse.coat = coatSelect.value;
       });
 
-      const probText = el('span', 'er-prob', `勝率 ${((probs.get(horse.id) || 0) * 100).toFixed(1)}%`);
+      const basePct = ((baseProbs.get(horse.id) || 0) * 100).toFixed(1);
+      const boostedPct = (computePickedWinProbability(this.draftHorses, horse.id, boost) * 100).toFixed(1);
+      const probText = el('span', 'er-prob', boost > 1 ? `本命 ${boostedPct}%` : `勝率 ${basePct}%`);
+      probText.title = boost > 1
+        ? `通常勝率 ${basePct}% → 本命選択時 ${boostedPct}%（×${boost}）`
+        : `通常勝率 ${basePct}%`;
       probText.dataset.probFor = horse.id;
 
       const removeBtn = el('button', 'er-remove', '×');
@@ -1149,10 +1166,16 @@ class OtoshidamaApp {
   }
 
   updateEditorProbabilities() {
-    const probs = computeWinProbabilities(this.draftHorses);
+    const baseProbs = computeWinProbabilities(this.draftHorses);
+    const boost = sanitizePickedWinBoost(this.draftRules?.pickedWinBoost);
     for (const span of this.dom.editorRows.querySelectorAll('[data-prob-for]')) {
       const id = span.dataset.probFor;
-      span.textContent = `勝率 ${((probs.get(id) || 0) * 100).toFixed(1)}%`;
+      const basePct = ((baseProbs.get(id) || 0) * 100).toFixed(1);
+      const boostedPct = (computePickedWinProbability(this.draftHorses, id, boost) * 100).toFixed(1);
+      span.textContent = boost > 1 ? `本命 ${boostedPct}%` : `勝率 ${basePct}%`;
+      span.title = boost > 1
+        ? `通常勝率 ${basePct}% → 本命選択時 ${boostedPct}%（×${boost}）`
+        : `通常勝率 ${basePct}%`;
     }
   }
 
@@ -1180,7 +1203,7 @@ class OtoshidamaApp {
     this.dom.evMin.textContent = formatYen(stats.minPayout);
     this.dom.evMax.textContent = formatYen(stats.maxPayout);
     this.dom.evSubnote.textContent =
-      `1番人気を選んだ場合の期待値：${formatYen(stats.favoriteExpectedValue)} ／ 大穴を選んだ場合：${formatYen(stats.longshotExpectedValue)}`;
+      `1番人気を選択時：勝率 ${(stats.favoriteWinRate * 100).toFixed(0)}%・期待値 ${formatYen(stats.favoriteExpectedValue)} ／ 大穴を選択時：勝率 ${(stats.longshotWinRate * 100).toFixed(0)}%・期待値 ${formatYen(stats.longshotExpectedValue)}`;
   }
 
   clearSettingsError() {
@@ -1256,6 +1279,7 @@ class OtoshidamaApp {
       consolationPrize: Math.round(consolationPrize),
       maxPayout: Math.round(maxPayout),
       roundingMode: this.dom.ruleRounding.value || 'ceil100',
+      pickedWinBoost: sanitizePickedWinBoost(this.dom.rulePickedBoost.value),
       lockBet: Boolean(this.dom.ruleLockBet.checked),
     };
     this.currentBetAmount = this.state.rules.defaultBet;

@@ -7,7 +7,9 @@ import {
   computePopularityRanks,
   calculatePayout,
   computeHostStats,
+  computePickedWinProbability,
   sampleFinishOrder,
+  sanitizePickedWinBoost,
   generateRaceSimulation,
   evaluateHorseProgress,
   formatMargin,
@@ -249,4 +251,54 @@ test('formatMargin maps time gaps to authentic Japanese racing margins', () => {
   assert.equal(formatMargin(0.22), '1馬身');
   assert.equal(formatMargin(0.40), '2馬身');
   assert.equal(formatMargin(2.0), '大差');
+});
+
+test('pickedWinBoost defaults, bounds, probabilities, and host stats', () => {
+  assert.equal(DEFAULT_RULES.pickedWinBoost, 4.5);
+  assert.equal(sanitizePickedWinBoost(1), 1);
+  assert.equal(sanitizePickedWinBoost(undefined), 4.5);
+  assert.equal(sanitizePickedWinBoost(0), 4.5);
+  assert.equal(sanitizePickedWinBoost(99), 20);
+
+  const horses = PRESETS[0].horses; // 6 horses: 1.5, 2.0, 2.5, 3.2, 4.0, 5.0
+  const favProbs = computeWinProbabilities(horses, horses[0].id, 4.5);
+  let sum = 0;
+  for (const h of horses) sum += favProbs.get(h.id);
+  assert.ok(Math.abs(sum - 1) < 1e-12);
+  assert.ok(favProbs.get(horses[0].id) > 0.60, `Expected fav > 0.60, got ${favProbs.get(horses[0].id)}`);
+
+  const longshotProb = computePickedWinProbability(horses, horses[5].id, 4.5);
+  assert.ok(longshotProb > 0.27, `Expected longshot > 0.27, got ${longshotProb}`);
+
+  const boostedStats = computeHostStats(horses, { ...DEFAULT_RULES, pickedWinBoost: 4.5 });
+  const baseStats = computeHostStats(horses, { ...DEFAULT_RULES, pickedWinBoost: 1 });
+  assert.ok(boostedStats.avgExpectedValue > baseStats.avgExpectedValue);
+  assert.ok(boostedStats.favoriteWinRate > baseStats.favoriteWinRate);
+  assert.ok(Math.abs(boostedStats.favoriteWinRate - favProbs.get(horses[0].id)) < 1e-12);
+});
+
+test('sampleFinishOrder and generateRaceSimulation honor pickedWinBoost accurately', () => {
+  const horses = PRESETS[0].horses;
+  const rng = createRng(777888);
+  const trials = 20000;
+
+  for (const picked of [horses[0], horses[5]]) {
+    let wins = 0;
+    for (let i = 0; i < trials; i++) {
+      const order = sampleFinishOrder(horses, rng, { pickedHorseId: picked.id, pickedWinBoost: 4.5 });
+      if (order[0] === picked.id) wins++;
+    }
+    const empirical = wins / trials;
+    const expected = computePickedWinProbability(horses, picked.id, 4.5);
+    assert.ok(
+      Math.abs(empirical - expected) < 0.015,
+      `Horse ${picked.name}: empirical ${empirical.toFixed(4)} vs expected ${expected.toFixed(4)}`
+    );
+  }
+
+  const simDefault = generateRaceSimulation(horses, horses[0].id, createRng(123));
+  assert.equal(simDefault.pickedWinBoost, DEFAULT_RULES.pickedWinBoost);
+
+  const simOff = generateRaceSimulation(horses, horses[0].id, createRng(123), { pickedWinBoost: 1 });
+  assert.equal(simOff.pickedWinBoost, 1);
 });

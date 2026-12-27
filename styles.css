@@ -1231,6 +1231,11 @@ dialog::backdrop {
   margin-bottom: 0;
 }
 
+.boost-field-group {
+  margin-top: 0.75rem;
+  margin-bottom: 0;
+}
+
 .checkbox-row {
   display: flex;
   align-items: center;

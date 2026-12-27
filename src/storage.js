@@ -10,6 +10,7 @@ import {
   clonePresetHorses,
   sanitizeHorseName,
   sanitizeOdds,
+  sanitizePickedWinBoost,
 } from './engine.js';
 
 export const STORAGE_KEY = 'otoshidama_derby_v1';
@@ -20,7 +21,7 @@ const VALID_ROUNDING = new Set(['ceil100', 'round100', 'exact']);
 
 export function createDefaultState() {
   return {
-    version: 4,
+    version: 5,
     horses: clonePresetHorses('newyear'),
     rules: { ...DEFAULT_RULES },
     soundEnabled: true,
@@ -65,6 +66,7 @@ function sanitizeRules(rawRules) {
     maxPayout,
     roundingMode: VALID_ROUNDING.has(src.roundingMode) ? src.roundingMode : DEFAULT_RULES.roundingMode,
     lockBet: Boolean(src.lockBet),
+    pickedWinBoost: sanitizePickedWinBoost(src.pickedWinBoost),
   };
 }
 
@@ -139,15 +141,19 @@ export function loadState() {
       rules.lockBet = true;
       migrated = true;
     }
+    if (prevVersion < 5) {
+      rules.pickedWinBoost = DEFAULT_RULES.pickedWinBoost;
+      migrated = true;
+    }
     const loaded = {
-      version: 4,
+      version: 5,
       horses,
       rules,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
       history: sanitizeHistory(parsed.history),
       roundNumber: Math.max(1, Math.round(Number(parsed.roundNumber) || 1)),
     };
-    if (migrated || prevVersion < 4) {
+    if (migrated || prevVersion < 5) {
       saveState(loaded);
     }
     return loaded;
@@ -159,7 +165,7 @@ export function loadState() {
 export function saveState(state) {
   try {
     const payload = {
-      version: 4,
+      version: 5,
       horses: sanitizeHorses(state.horses),
       rules: sanitizeRules(state.rules),
       soundEnabled: Boolean(state.soundEnabled),

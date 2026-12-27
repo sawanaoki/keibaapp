@@ -284,6 +284,17 @@
             </div>
           </div>
 
+          <div class="field-group boost-field-group">
+            <label for="rule-picked-boost" class="field-label">選択した本命の勝ちやすさ（お年玉用・メイン画面には非表示）</label>
+            <select id="rule-picked-boost" name="pickedWinBoost" class="select-input">
+              <option value="1">オフ（オッズ通りのガチ確率）</option>
+              <option value="2.5">すこし勝ちやすい（×2.5）</option>
+              <option value="4.5">お年玉仕様・勝ちやすい（×4.5・標準）</option>
+              <option value="8">超接待・かなり勝ちやすい（×8.0）</option>
+            </select>
+            <span class="field-hint">※本命に選んだ馬が勝ちやすくなります（はずれ時も接戦になりやすく盛り上がります）</span>
+          </div>
+
           <div class="checkbox-row">
             <input id="rule-lock-bet" name="lockBet" type="checkbox" class="checkbox-input">
             <label for="rule-lock-bet" class="checkbox-label">メイン画面で掛け金を変更できないようロックする</label>
