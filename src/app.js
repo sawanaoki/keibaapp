@@ -14,6 +14,7 @@ import {
   computePopularityRanks,
   computeWinProbabilities,
   generateRaceSimulation,
+  generateRacingPaper,
   getCoatColor,
   getRaceSnapshot,
   getRunningStyle,
@@ -94,6 +95,9 @@ class OtoshidamaApp {
     this.resultTimerId = null;
     this.lastResultRecord = null;
     this.lastRenderedCommentary = '';
+    this.paperViewMode = 'newspaper'; // 'newspaper' | 'compact'
+    this.userMarks = new Map();
+    this.sessionFormById = {};
 
     // Settings editor draft state
     this.draftHorses = [];
@@ -130,6 +134,8 @@ class OtoshidamaApp {
       speedBtns: [...document.querySelectorAll('.speed-btn')],
 
       runnerCountNote: document.getElementById('runner-count-note'),
+      paperBriefing: document.getElementById('paper-briefing'),
+      paperModeBtns: [...document.querySelectorAll('.paper-mode-btn')],
       horseList: document.getElementById('horse-list'),
 
       lockIndicator: document.getElementById('lock-indicator'),
@@ -343,13 +349,27 @@ class OtoshidamaApp {
       if (action === 'confirm') {
         this.state.history = [];
         this.state.roundNumber = 1;
+        this.sessionFormById = {};
+        this.userMarks.clear();
         this.dom.arrivalSection.hidden = true;
         saveState(this.state);
         this.renderHeader();
+        this.renderHorseList();
         this.renderTicketPreview();
         this.renderHistory();
       }
     });
+
+    for (const btn of this.dom.paperModeBtns) {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.mode === 'compact' ? 'compact' : 'newspaper';
+        this.paperViewMode = mode;
+        for (const b of this.dom.paperModeBtns) {
+          b.classList.toggle('is-active', b.dataset.mode === mode);
+        }
+        this.renderHorseList();
+      });
+    }
   }
 
   isRaceBusy() {
@@ -419,20 +439,82 @@ class OtoshidamaApp {
     );
   }
 
+  renderPaperBriefing(paper) {
+    if (!this.dom.paperBriefing) return;
+    const isNewspaper = this.paperViewMode === 'newspaper';
+    this.dom.paperBriefing.hidden = !isNewspaper;
+    if (!isNewspaper) return;
+
+    this.dom.paperBriefing.replaceChildren();
+
+    const top = el('div', 'paper-briefing-top');
+    top.appendChild(el('span', 'paper-edition-tag', `新春特別号・第${paper.roundNumber}R`));
+    const pacePill = el('span', `paper-pace-pill is-${paper.paceForecast.code}`, paper.paceForecast.label);
+    top.appendChild(pacePill);
+    this.dom.paperBriefing.appendChild(top);
+
+    this.dom.paperBriefing.appendChild(el('p', 'paper-headline', paper.headline));
+    if (paper.subhead) {
+      this.dom.paperBriefing.appendChild(el('p', 'paper-subhead', paper.subhead));
+    }
+
+    const formation = el('div', 'pace-formation');
+    formation.setAttribute('aria-label', '展開予想隊列');
+    for (const grp of paper.paceForecast.groups) {
+      const col = el('div', 'pace-col');
+      col.appendChild(el('span', 'pace-col-label', grp.label));
+      const chips = el('div', 'pace-chips');
+      if (grp.horses.length === 0) {
+        chips.appendChild(el('span', 'pace-empty', '—'));
+      } else {
+        for (const gh of grp.horses) {
+          const waku = getWakuColor(gh.gate);
+          const chip = el('span', 'pace-chip', String(gh.gate));
+          chip.style.backgroundColor = waku.bg;
+          chip.style.color = waku.text;
+          chip.style.borderColor = waku.border === '#FFFFFF' ? '#6B7280' : waku.border;
+          chip.title = `${gh.gate}番 ${gh.name}`;
+          chips.appendChild(chip);
+        }
+      }
+      col.appendChild(chips);
+      formation.appendChild(col);
+    }
+    this.dom.paperBriefing.appendChild(formation);
+  }
+
+  markClassName(sym) {
+    if (sym === '◎') return 'mark-honmei';
+    if (sym === '○') return 'mark-taiko';
+    if (sym === '▲') return 'mark-ana';
+    if (sym === '△') return 'mark-renka';
+    return 'mark-none';
+  }
+
   renderHorseList() {
     const horses = this.state.horses;
     const ranks = computePopularityRanks(horses);
     const bet = this.state.rules.lockBet ? this.state.rules.defaultBet : this.currentBetAmount;
     const busy = this.isRaceBusy();
+    const isNewspaper = this.paperViewMode === 'newspaper';
+    const paper = generateRacingPaper(horses, {
+      roundNumber: this.state.roundNumber,
+      recentFormById: this.sessionFormById,
+    });
 
-    this.dom.runnerCountNote.textContent = `${horses.length}頭立て`;
+    this.dom.runnerCountNote.textContent = `${horses.length}頭立て・${paper.trackCondition}`;
+    this.renderPaperBriefing(paper);
     this.dom.horseList.replaceChildren();
 
+    const markCycle = ['', '○', '▲', '△', '×'];
+
     for (const horse of horses) {
+      const entry = paper.entryById.get(horse.id);
       const waku = getWakuColor(horse.gate);
       const style = getRunningStyle(horse.style);
       const coat = getCoatColor(horse.coat);
       const pop = ranks.get(horse.id) || 1;
+      const isPicked = horse.id === this.pickedHorseId;
       const winEst = calculatePayout({
         betAmount: bet,
         odds: horse.odds,
@@ -442,7 +524,10 @@ class OtoshidamaApp {
         roundingMode: this.state.rules.roundingMode,
       });
 
-      const label = el('label', 'horse-row');
+      // Outer row container (div so sibling red-pen <button> is never nested inside <label>)
+      const row = el('div', isNewspaper ? 'horse-row' : 'horse-row is-compact');
+
+      const label = el('label', 'horse-pick-label');
       label.setAttribute('for', `pick-${horse.id}`);
 
       const radio = document.createElement('input');
@@ -451,7 +536,7 @@ class OtoshidamaApp {
       radio.id = `pick-${horse.id}`;
       radio.value = horse.id;
       radio.className = 'visually-hidden';
-      radio.checked = horse.id === this.pickedHorseId;
+      radio.checked = isPicked;
       radio.disabled = busy;
       radio.addEventListener('change', () => {
         if (radio.checked) {
@@ -465,6 +550,8 @@ class OtoshidamaApp {
         }
       });
 
+      const topGrid = el('div', 'horse-top-grid');
+
       const badge = el('span', 'waku-badge', String(horse.gate));
       badge.style.backgroundColor = waku.bg;
       badge.style.color = waku.text;
@@ -472,13 +559,21 @@ class OtoshidamaApp {
 
       const main = el('div', 'horse-main');
       const nameLine = el('div', 'horse-name-line');
+      if (!isNewspaper && entry?.marks?.honshi) {
+        nameLine.appendChild(
+          el('span', `mark-sym ${this.markClassName(entry.marks.honshi)}`, entry.marks.honshi)
+        );
+      }
       nameLine.appendChild(el('span', 'horse-name', horse.name));
-      if (horse.id === this.pickedHorseId) {
+      if (isPicked) {
         nameLine.appendChild(el('span', 'pick-star', '★ 本命'));
       }
 
       const metaLine = el('div', 'horse-meta-line');
       metaLine.appendChild(el('span', 'style-pill', style.label));
+      if (isNewspaper && entry?.condition) {
+        metaLine.appendChild(el('span', `cond-pill is-${entry.condition.tone}`, entry.condition.label));
+      }
       const coatSpan = el('span', '');
       const swatch = el('span', 'coat-swatch');
       swatch.style.backgroundColor = coat.body;
@@ -503,11 +598,99 @@ class OtoshidamaApp {
         )
       );
 
-      label.appendChild(radio);
-      label.appendChild(badge);
-      label.appendChild(main);
-      label.appendChild(oddsCol);
-      this.dom.horseList.appendChild(label);
+      topGrid.append(badge, main, oddsCol);
+      label.append(radio, topGrid);
+
+      if (isNewspaper && entry) {
+        // 3 Tipster Columns + Training Grade
+        const marksBar = el('div', 'paper-marks-bar');
+        const marksGroup = el('div', 'paper-marks-group');
+        const tipsters = [
+          { label: '本紙', sym: entry.marks.honshi },
+          { label: '展開', sym: entry.marks.tenkai },
+          { label: '穴党', sym: entry.marks.ana },
+        ];
+        for (const tp of tipsters) {
+          const chip = el('span', 'tipster-chip');
+          chip.append(tp.label);
+          chip.appendChild(el('span', `mark-sym ${this.markClassName(tp.sym)}`, tp.sym || '−'));
+          marksGroup.appendChild(chip);
+        }
+        marksBar.appendChild(marksGroup);
+
+        const trWrap = el('div', 'training-wrap');
+        const gradeCls = entry.training.grade === 'S'
+          ? 'grade-s'
+          : entry.training.grade.startsWith('A')
+            ? 'grade-a'
+            : 'grade-b';
+        trWrap.appendChild(el('span', `training-grade ${gradeCls}`, `調教 ${entry.training.grade}`));
+        trWrap.appendChild(el('span', 'training-note', entry.training.note));
+        marksBar.appendChild(trWrap);
+        label.appendChild(marksBar);
+
+        // Past 3 Races 馬柱
+        const formGrid = el('div', 'paper-form-grid');
+        entry.pastRaces.forEach((run, rIdx) => {
+          const cell = el('div', run.isLive ? 'form-cell is-live' : 'form-cell');
+          const head = el('div', 'form-cell-head');
+          const fallbackLabel = rIdx === 0 ? '前走' : `${rIdx + 1}走前`;
+          head.appendChild(el('span', 'form-race-name', run.raceName || fallbackLabel));
+          if (run.isLive) {
+            head.appendChild(el('span', 'form-live-tag', '実走'));
+          }
+          const mid = el('div', 'form-cell-mid');
+          const rankCls = run.rank <= 3 ? `rank-${run.rank}` : '';
+          mid.appendChild(el('span', `form-rank ${rankCls}`, `${run.rank}着`));
+          mid.appendChild(el('span', 'form-margin', run.marginLabel));
+          const foot = el('div', 'form-cell-foot', `${run.timeLabel} (${run.last3F.toFixed(1)})`);
+          cell.append(head, mid, foot);
+          formGrid.appendChild(cell);
+        });
+        label.appendChild(formGrid);
+
+        // Trackman Comment & Course Record
+        const commentLine = el('div', 'paper-comment-line');
+        commentLine.appendChild(el('span', 'paper-comment-text', `談話：${entry.comment}`));
+        commentLine.appendChild(el('span', 'paper-record-tag', `${entry.courseRecord} / 持時計 ${entry.bestTime}`));
+        label.appendChild(commentLine);
+      }
+
+      row.appendChild(label);
+
+      // Sibling Red-Pen Mark Button (outside <label> for valid accessibility)
+      const markCol = el('div', 'user-mark-col');
+      const userMark = this.userMarks.get(horse.id) || '';
+      const markBtn = el('button', 'user-mark-btn', isPicked ? '◎' : (userMark || '印'));
+      markBtn.type = 'button';
+      markBtn.disabled = busy;
+      if (isPicked) {
+        markBtn.classList.add('is-picked-stamp');
+        markBtn.title = '現在の本命（◎）';
+        markBtn.setAttribute('aria-label', `${horse.name}は本命選択中`);
+      } else {
+        if (userMark) markBtn.classList.add('has-mark');
+        markBtn.title = '赤ペン予想印メモ（タップで切替）';
+        markBtn.setAttribute(
+          'aria-label',
+          userMark
+            ? `${horse.name}の予想印メモ：${userMark}（タップで変更）`
+            : `${horse.name}に予想印メモを付ける`
+        );
+      }
+      markBtn.addEventListener('click', () => {
+        if (busy || horse.id === this.pickedHorseId) return;
+        const cur = this.userMarks.get(horse.id) || '';
+        const nextIdx = (markCycle.indexOf(cur) + 1) % markCycle.length;
+        const nextMark = markCycle[nextIdx];
+        if (nextMark) this.userMarks.set(horse.id, nextMark);
+        else this.userMarks.delete(horse.id);
+        this.renderHorseList();
+      });
+      markCol.appendChild(markBtn);
+      row.appendChild(markCol);
+
+      this.dom.horseList.appendChild(row);
     }
   }
 
@@ -860,6 +1043,22 @@ class OtoshidamaApp {
       capped: payout.capped,
       isConsolation: payout.isConsolation,
     };
+
+    // Record live session form so the next round's racing newspaper updates automatically
+    for (const tr of this.sim.tracks) {
+      if (!Array.isArray(this.sessionFormById[tr.id])) {
+        this.sessionFormById[tr.id] = [];
+      }
+      this.sessionFormById[tr.id].unshift({
+        raceName: `第${record.round}R`,
+        rank: tr.finalRank,
+        timeLabel: tr.realTimeLabel,
+        marginLabel: tr.finalRank === 1 ? '勝' : tr.marginLabel,
+        last3F: tr.last3F,
+        isLive: true,
+      });
+      this.sessionFormById[tr.id] = this.sessionFormById[tr.id].slice(0, 3);
+    }
 
     this.lastResultRecord = { record, payout, sim: this.sim };
     this.state.history.unshift(record);

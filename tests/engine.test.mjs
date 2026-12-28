@@ -11,6 +11,7 @@ import {
   sampleFinishOrder,
   sanitizePickedWinBoost,
   generateRaceSimulation,
+  generateRacingPaper,
   evaluateHorseProgress,
   formatMargin,
   formatRaceTime,
@@ -352,3 +353,80 @@ test('stretch duel choreography covers all styles, lead swaps, telemetry, and in
   assert.equal(sawDuelTelemetry, true, 'Expected active duel telemetry in stretch');
   assert.equal(sawSeesawLeadSwap, true, 'Expected at least one seesaw lead swap in [10.0s, 14.15s]');
 });
+
+test('generateRacingPaper is deterministic, assigns valid marks/paces, and integrates live form', () => {
+  const horses6 = PRESETS[0].horses;
+  const p1 = generateRacingPaper(horses6, { roundNumber: 1 });
+  const p1Again = generateRacingPaper(horses6, { roundNumber: 1 });
+  const p2 = generateRacingPaper(horses6, { roundNumber: 2 });
+
+  // Deterministic on identical inputs
+  assert.deepEqual(
+    p1.entries.map((e) => ({ id: e.id, cond: e.condition.label, tr: e.training.grade, marks: e.marks, past: e.pastRaces })),
+    p1Again.entries.map((e) => ({ id: e.id, cond: e.condition.label, tr: e.training.grade, marks: e.marks, past: e.pastRaces }))
+  );
+  // Varies across roundNumber
+  assert.ok(
+    p1.entries.some((e, idx) => e.pastRaces[0].timeLabel !== p2.entries[idx].pastRaces[0].timeLabel || e.condition.label !== p2.entries[idx].condition.label),
+    'Expected roundNumber change to refresh newspaper form/condition'
+  );
+  // Never leaks hidden boost wording
+  const combinedText = [p1.headline, p1.subhead, p1.paceForecast.note, ...p1.entries.map((e) => `${e.comment} ${e.training.note}`)].join(' ');
+  for (const banned of ['接待', 'ブースト', 'pickedWinBoost', '勝ちやすい']) {
+    assert.ok(!combinedText.includes(banned), `Unexpected leak word in racing paper: ${banned}`);
+  }
+
+  // Unique ◎/○/▲ marks across all 3 tipster columns for 2, 4, 6, 8 runners
+  for (const count of [2, 4, 6, 8]) {
+    const base = count === 8 ? PRESETS[1].horses : PRESETS[0].horses.slice(0, count);
+    const paper = generateRacingPaper(base, { roundNumber: 3 });
+    assert.equal(paper.entries.length, count);
+    for (const col of ['honshi', 'tenkai', 'ana']) {
+      const syms = paper.entries.map((e) => e.marks[col]);
+      assert.equal(syms.filter((s) => s === '◎').length, 1, `${count}h ${col} needs 1 ◎`);
+      assert.equal(syms.filter((s) => s === '○').length, 1, `${count}h ${col} needs 1 ○`);
+      assert.equal(syms.filter((s) => s === '▲').length, count >= 3 ? 1 : 0, `${count}h ${col} ▲ mismatch`);
+    }
+    for (const e of paper.entries) {
+      assert.equal(e.pastRaces.length, 3);
+      assert.ok(e.courseRecord.length > 0 && e.bestTime.length > 0);
+    }
+  }
+
+  // Pace forecast codes for 0, 1, 2, 3+ nige runners
+  const makeNigeRoster = (nigeCount) =>
+    PRESETS[0].horses.map((h, i) => ({
+      ...h,
+      style: i < nigeCount ? 'nige' : 'sashi',
+    }));
+  assert.equal(generateRacingPaper(makeNigeRoster(0), { roundNumber: 1 }).paceForecast.code, 'slow');
+  assert.equal(generateRacingPaper(makeNigeRoster(1), { roundNumber: 1 }).paceForecast.code, 'mediumSlow');
+  assert.equal(generateRacingPaper(makeNigeRoster(2), { roundNumber: 1 }).paceForecast.code, 'average');
+  assert.equal(generateRacingPaper(makeNigeRoster(3), { roundNumber: 1 }).paceForecast.code, 'high');
+
+  // recentFormById slots live run into pastRaces[0] with isLive: true
+  const target = horses6[2];
+  const withLive = generateRacingPaper(horses6, {
+    roundNumber: 2,
+    recentFormById: {
+      [target.id]: [
+        {
+          raceName: '第1R',
+          rank: 1,
+          timeLabel: '1:32.8',
+          marginLabel: '1着',
+          last3F: 33.4,
+          isLive: true,
+        },
+      ],
+    },
+  });
+  const liveEntry = withLive.entryById.get(target.id);
+  assert.equal(liveEntry.pastRaces.length, 3);
+  assert.equal(liveEntry.pastRaces[0].isLive, true);
+  assert.equal(liveEntry.pastRaces[0].raceName, '第1R');
+  assert.equal(liveEntry.pastRaces[0].rank, 1);
+  assert.equal(liveEntry.pastRaces[0].timeLabel, '1:32.8');
+  assert.match(liveEntry.comment, /第1R/);
+});
+

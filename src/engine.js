@@ -1026,3 +1026,406 @@ export function getRaceSnapshot(sim, t) {
     winnerCrossed,
   };
 }
+
+/* ================= Racing Newspaper (競馬新聞・馬柱) ================= */
+
+function hashString(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str ?? '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function createSeededRng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const CONDITION_TIERS = [
+  { id: 'hot', label: '絶好調 ↗', tone: 'hot', score: 2 },
+  { id: 'good', label: '好調 ↗', tone: 'good', score: 1 },
+  { id: 'steady', label: '順調 →', tone: 'steady', score: 0 },
+  { id: 'flat', label: '平行線 →', tone: 'steady', score: -0.4 },
+  { id: 'cool', label: '気配一息 ↘', tone: 'cool', score: -1 },
+];
+
+const TRAINING_REPORTS = {
+  S: [
+    '美浦南W 終い11.2秒 抜群の伸び',
+    '栗東坂路 51.6秒 軽快な脚さばき',
+  ],
+  'A+': [
+    '芝コース 併せ馬先着 気合乗り上々',
+    '栗東CW 3頭併せ先着 仕上がり良好',
+  ],
+  A: [
+    '美浦坂路 52.8秒 馬なりで好時計',
+    '栗東坂路 終い重点で鋭伸',
+  ],
+  'B+': [
+    '美浦南W 軽め調整も反応鋭い',
+    '栗東CW 馬なり併入 動き上向き',
+  ],
+  B: [
+    '美浦坂路 53.9秒 まずまずの気配',
+    '芝コース 単走軽め 平行線の出来',
+  ],
+};
+
+const PAST_RACE_TITLES = [
+  '師走特別',
+  '初冬マイル',
+  '新春試走',
+  '府中芝1600',
+  '中山マイル',
+  '京都芝1600',
+  '冬至ステークス',
+  '寿カップ',
+];
+
+function parseClockLabel(label) {
+  const m = String(label || '').match(/^(\d+):(\d\d)\.(\d)$/);
+  if (!m) return Infinity;
+  return Number(m[1]) * 60 + Number(m[2]) + Number(m[3]) / 10;
+}
+
+function assignColumnMarks(scoredList, totalHorses) {
+  const sorted = [...scoredList].sort((a, b) => {
+    const diff = b.score - a.score;
+    if (Math.abs(diff) > 1e-9) return diff;
+    return a.gate - b.gate;
+  });
+  const marks = new Map();
+  const maxTriangles = totalHorses >= 5 ? 2 : totalHorses === 4 ? 1 : 0;
+  sorted.forEach((item, idx) => {
+    if (idx === 0) marks.set(item.id, '◎');
+    else if (idx === 1) marks.set(item.id, '○');
+    else if (idx === 2) marks.set(item.id, '▲');
+    else if (idx < 3 + maxTriangles) marks.set(item.id, '△');
+    else marks.set(item.id, '');
+  });
+  return marks;
+}
+
+/**
+ * Generates deterministic, JRA-style racing newspaper data (本紙見解・展開予想・3記者印・調教・馬柱)
+ * blended seamlessly with actual live session race history when provided via recentFormById.
+ */
+export function generateRacingPaper(horses, { roundNumber = 1, recentFormById = {} } = {}) {
+  const safeRound = Math.max(1, Math.round(Number(roundNumber) || 1));
+  const safeHorses = Array.isArray(horses)
+    ? horses.map((h, idx) => ({
+        id: h.id || `horse-${idx + 1}`,
+        gate: Number(h.gate) || idx + 1,
+        name: sanitizeHorseName(h.name, `ウマ${idx + 1}`),
+        odds: sanitizeOdds(h.odds),
+        style: RUNNING_STYLES[h.style] ? h.style : 'senko',
+        coat: h.coat || 'bay',
+      }))
+    : [];
+
+  if (safeHorses.length === 0) {
+    return {
+      roundNumber: safeRound,
+      trackCondition: '東京芝1600m・良',
+      headline: '出走馬が登録されていません',
+      subhead: '',
+      paceForecast: {
+        code: 'average',
+        label: '平均ペース予想',
+        note: '',
+        groups: [],
+      },
+      entries: [],
+      entryById: new Map(),
+    };
+  }
+
+  const popRanks = computePopularityRanks(safeHorses);
+
+  // A. Pace & formation forecast from running styles
+  const styleOrder = ['nige', 'senko', 'sashi', 'oikomi'];
+  const groupMap = new Map(styleOrder.map((id) => [id, []]));
+  for (const h of safeHorses) {
+    groupMap.get(h.style).push(h);
+  }
+  const groups = styleOrder.map((id) => {
+    const sorted = groupMap.get(id).sort((a, b) => a.gate - b.gate);
+    return {
+      id,
+      label: RUNNING_STYLES[id].label,
+      horses: sorted.map((h) => ({ id: h.id, gate: h.gate, name: h.name })),
+    };
+  });
+
+  const nigeCount = groupMap.get('nige').length;
+  let paceForecast;
+  if (nigeCount === 0) {
+    paceForecast = {
+      code: 'slow',
+      label: 'スローペース予想',
+      note: '逃げ馬不在で先行有利の瞬発力勝負',
+      groups,
+    };
+  } else if (nigeCount === 1) {
+    const lone = groupMap.get('nige')[0];
+    paceForecast = {
+      code: 'mediumSlow',
+      label: 'ややスロー予想',
+      note: `${lone.name}の単騎逃げ濃厚！粘り込み警戒`,
+      groups,
+    };
+  } else if (nigeCount === 2) {
+    paceForecast = {
+      code: 'average',
+      label: '平均ペース予想',
+      note: '先行争いは程よく、好位〜差し馬に展開向く',
+      groups,
+    };
+  } else {
+    paceForecast = {
+      code: 'high',
+      label: 'ハイペース必至',
+      note: '逃げ馬多数で先行激化！差し・追込の末脚に妙味',
+      groups,
+    };
+  }
+
+  // B. Per-horse deterministic form, condition, training & past 3 races
+  const baseEntries = safeHorses.map((horse) => {
+    const seed = hashString(`${safeRound}|${horse.id}|${horse.name}|${horse.odds}|${horse.style}`);
+    const rng = createSeededRng(seed);
+    const invOdds = 1 / horse.odds;
+    const liveRunsRaw = Array.isArray(recentFormById?.[horse.id]) ? recentFormById[horse.id] : [];
+    const liveRuns = liveRunsRaw.slice(0, 3).map((run) => ({
+      raceName: String(run.raceName || '前走'),
+      rank: Math.max(1, Math.round(Number(run.rank) || 1)),
+      timeLabel: String(run.timeLabel || '1:33.0'),
+      marginLabel: Number(run.rank) === 1 ? '勝' : String(run.marginLabel || 'クビ'),
+      last3F: Number.isFinite(Number(run.last3F)) ? Math.round(Number(run.last3F) * 10) / 10 : 33.8,
+      isLive: true,
+    }));
+    const liveWinBonus = liveRuns[0]?.rank === 1 ? 0.35 : 0;
+
+    // Condition (lightly nudged by inverse odds + live win, yet any horse can hit 絶好調)
+    const condRoll = rng() + (invOdds - 0.33) * 0.25 + (liveRuns[0]?.rank === 1 ? 0.22 : 0);
+    let condIdx = 2;
+    if (condRoll >= 0.80) condIdx = 0;
+    else if (condRoll >= 0.56) condIdx = 1;
+    else if (condRoll >= 0.30) condIdx = 2;
+    else if (condRoll >= 0.14) condIdx = 3;
+    else condIdx = 4;
+    const condition = { ...CONDITION_TIERS[condIdx] };
+
+    // Training grade & report
+    const trRoll = rng() + (invOdds - 0.30) * 0.18 + condition.score * 0.08;
+    let grade = 'A';
+    let trScore = 1.0;
+    if (trRoll >= 0.90) { grade = 'S'; trScore = 2.0; }
+    else if (trRoll >= 0.68) { grade = 'A+'; trScore = 1.5; }
+    else if (trRoll >= 0.42) { grade = 'A'; trScore = 1.0; }
+    else if (trRoll >= 0.22) { grade = 'B+'; trScore = 0.5; }
+    else { grade = 'B'; trScore = 0.0; }
+    const reportPool = TRAINING_REPORTS[grade];
+    const training = {
+      grade,
+      score: trScore,
+      note: reportPool[Math.floor(rng() * reportPool.length)],
+    };
+
+    // Past 3 races (live session runs first, padded with deterministic seeded races)
+    const pastRaces = [...liveRuns];
+    const usedTitles = new Set();
+    const fieldSize = Math.max(4, safeHorses.length);
+    const pop = popRanks.get(horse.id) || 1;
+    while (pastRaces.length < 3) {
+      let title = PAST_RACE_TITLES[Math.floor(rng() * PAST_RACE_TITLES.length)];
+      let tries = 0;
+      while (usedTitles.has(title) && tries < 6) {
+        title = PAST_RACE_TITLES[Math.floor(rng() * PAST_RACE_TITLES.length)];
+        tries++;
+      }
+      usedTitles.add(title);
+
+      const expectedRank = 1 + (pop - 1) * 0.68;
+      const rawRank = Math.round(expectedRank + (rng() - 0.45) * 4.2);
+      const rank = Math.max(1, Math.min(fieldSize, rawRank));
+      const baseTime = 92.3 + (rank - 1) * 0.22 + rng() * 0.65;
+      const clampedTime = Math.max(92.3, Math.min(94.3, baseTime));
+      const last3F = Math.round(Math.max(32.7, Math.min(35.8, 33.1 + (horse.style === 'oikomi' ? -0.35 : horse.style === 'nige' ? 0.45 : 0) + (rank - 1) * 0.18 + rng() * 1.1)) * 10) / 10;
+      let marginLabel = '勝';
+      if (rank === 2) marginLabel = rng() < 0.5 ? 'クビ' : '1/2馬身';
+      else if (rank === 3) marginLabel = rng() < 0.5 ? '1/2馬身' : '0.2秒';
+      else if (rank > 3) marginLabel = `${Math.min(0.9, (0.2 + (rank - 3) * 0.15 + rng() * 0.1)).toFixed(1)}秒`;
+
+      pastRaces.push({
+        raceName: title,
+        rank,
+        timeLabel: formatRaceTime(clampedTime),
+        marginLabel,
+        last3F,
+        isLive: false,
+      });
+    }
+
+    // Track record & best clock/3F (live runs update bests automatically)
+    const w = pastRaces.filter((r) => r.rank === 1).length + (rng() < invOdds * 0.9 ? 1 : 0);
+    const p = pastRaces.filter((r) => r.rank === 2).length + (rng() < 0.45 ? 1 : 0);
+    const s = pastRaces.filter((r) => r.rank === 3).length + (rng() < 0.4 ? 1 : 0);
+    const o = Math.max(0, 1 + Math.floor(rng() * 3) - (w > 2 ? 1 : 0));
+    const courseRecord = `芝1600 [${w}-${p}-${s}-${o}]`;
+
+    let bestTimeSec = 92.2 + rng() * 1.3;
+    let best3FVal = 32.6 + rng() * 1.8;
+    for (const r of pastRaces) {
+      const rt = parseClockLabel(r.timeLabel);
+      if (r.isLive && rt < bestTimeSec) bestTimeSec = rt;
+      if (r.isLive && r.last3F < best3FVal) best3FVal = r.last3F;
+    }
+
+    return {
+      horse,
+      popularity: pop,
+      condition,
+      training,
+      pastRaces,
+      courseRecord,
+      bestTime: formatRaceTime(bestTimeSec),
+      best3F: Math.round(best3FVal * 10) / 10,
+      liveWinBonus,
+      jitterTenkai: (rng() - 0.5) * 0.35,
+      jitterAna: (rng() - 0.5) * 0.45,
+      marks: { honshi: '', tenkai: '', ana: '' },
+      comment: '',
+    };
+  });
+
+  // C. 3 Newspaper tipster columns
+  const paceFitScore = (style) => {
+    if (paceForecast.code === 'slow' || paceForecast.code === 'mediumSlow') {
+      return style === 'nige' ? 0.95 : style === 'senko' ? 0.72 : style === 'sashi' ? 0.15 : -0.15;
+    }
+    if (paceForecast.code === 'high') {
+      return style === 'oikomi' ? 0.95 : style === 'sashi' ? 0.78 : style === 'senko' ? 0.1 : -0.25;
+    }
+    return style === 'senko' ? 0.65 : style === 'sashi' ? 0.62 : style === 'nige' ? 0.25 : 0.28;
+  };
+
+  const honshiMarks = assignColumnMarks(
+    baseEntries.map((e) => ({
+      id: e.horse.id,
+      gate: e.horse.gate,
+      score: (1 / e.horse.odds) * 3.2 + e.condition.score * 0.22 + e.training.score * 0.18 + e.liveWinBonus,
+    })),
+    safeHorses.length
+  );
+
+  const tenkaiMarks = assignColumnMarks(
+    baseEntries.map((e) => ({
+      id: e.horse.id,
+      gate: e.horse.gate,
+      score: (1 / e.horse.odds) * 1.8 + paceFitScore(e.horse.style) + e.condition.score * 0.15 + e.jitterTenkai,
+    })),
+    safeHorses.length
+  );
+
+  const anaMarks = assignColumnMarks(
+    baseEntries.map((e) => {
+      const valueBonus = e.horse.odds >= 2.4 ? Math.min(1.15, (e.horse.odds - 2.0) * 0.42) : -0.5;
+      const closerBonus = e.horse.style === 'sashi' || e.horse.style === 'oikomi' ? 0.28 : 0;
+      return {
+        id: e.horse.id,
+        gate: e.horse.gate,
+        score: valueBonus + e.training.score * 0.45 + e.condition.score * 0.35 + closerBonus + e.jitterAna,
+      };
+    }),
+    safeHorses.length
+  );
+
+  // D. Trackman short comment per horse
+  const entries = baseEntries.map((e) => {
+    const marks = {
+      honshi: honshiMarks.get(e.horse.id) || '',
+      tenkai: tenkaiMarks.get(e.horse.id) || '',
+      ana: anaMarks.get(e.horse.id) || '',
+    };
+    const prev = e.pastRaces[0];
+    let comment = '流れひとつで上位食い込み十分。';
+    if (prev?.isLive && prev.rank === 1) {
+      comment = `前走(${prev.raceName})快勝の勢い本物！連勝期待。`;
+    } else if (marks.honshi === '◎') {
+      comment = e.condition.score >= 1
+        ? '総合力一枚上。仕上がり抜群で軸に最適。'
+        : '地力と安定感はメンバー屈指。中心視。';
+    } else if (marks.tenkai === '◎') {
+      comment = paceForecast.code === 'high'
+        ? 'ペース速くなり差し脚全開！逆転候補筆頭。'
+        : '絶好の展開利あり。しぶとく押し切り警戒。';
+    } else if (marks.ana === '◎') {
+      comment = e.training.grade === 'S' || e.training.grade === 'A+'
+        ? '調教の動き光る一発候補！配当妙味あり。'
+        : '気配上昇で激走の予感。穴党イチオシ！';
+    } else if (e.condition.tone === 'hot') {
+      comment = '絶好調ムードで気合満点。相手以上の一発注意。';
+    } else if (e.training.grade === 'S') {
+      comment = '抜群の追い切り時計。デキの良さなら負けない。';
+    } else if (paceFitScore(e.horse.style) >= 0.65) {
+      comment = `${RUNNING_STYLES[e.horse.style].label}脚質がこの展開にピタリ。連下警戒。`;
+    } else if (e.condition.tone === 'cool') {
+      comment = '大きな上積みは微妙も、流れが向けば善戦可。';
+    } else if (prev && prev.rank <= 2) {
+      comment = `近走安定して${prev.rank}着。ここも崩れにくい一頭。`;
+    }
+
+    return {
+      id: e.horse.id,
+      gate: e.horse.gate,
+      popularity: e.popularity,
+      condition: e.condition,
+      training: e.training,
+      pastRaces: e.pastRaces,
+      courseRecord: e.courseRecord,
+      bestTime: e.bestTime,
+      best3F: e.best3F,
+      marks,
+      comment,
+    };
+  });
+
+  const entryById = new Map(entries.map((e) => [e.id, e]));
+  const horseById = new Map(safeHorses.map((h) => [h.id, h]));
+
+  const honshiTopId = entries.find((e) => e.marks.honshi === '◎')?.id;
+  const honshiSecondId = entries.find((e) => e.marks.honshi === '○')?.id;
+  const tenkaiTopId = entries.find((e) => e.marks.tenkai === '◎')?.id;
+  const anaTopId = entries.find((e) => e.marks.ana === '◎')?.id;
+
+  const honshiTop = horseById.get(honshiTopId) || safeHorses[0];
+  const honshiSecond = horseById.get(honshiSecondId) || safeHorses[1] || honshiTop;
+  const tenkaiTop = horseById.get(tenkaiTopId) || honshiTop;
+  const anaTop = horseById.get(anaTopId) || honshiSecond;
+
+  const headline = tenkaiTop.id !== honshiTop.id
+    ? `【本紙見解】${honshiTop.name}中心も、展開向く${tenkaiTop.name}の逆転警戒！`
+    : `【本紙見解】${honshiTop.name}と${honshiSecond.name}の一騎打ちムード！`;
+  const subhead = `${paceForecast.note} ／ 穴党イチオシ：${anaTop.gate}番${anaTop.name}（${anaTop.odds.toFixed(1)}倍）`;
+
+  return {
+    roundNumber: safeRound,
+    trackCondition: '東京芝1600m・良',
+    headline,
+    subhead,
+    paceForecast,
+    entries,
+    entryById,
+  };
+}

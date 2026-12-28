@@ -70,10 +70,18 @@
     <!-- Main Play Area: Race Card + Betting Slip -->
     <div class="play-grid">
       <section class="card racecard-section" aria-labelledby="racecard-heading">
-        <div class="section-head">
-          <h2 id="racecard-heading" class="section-title">出馬表（単勝オッズ）</h2>
-          <span id="runner-count-note" class="section-meta">6頭立て</span>
+        <div class="section-head racecard-head">
+          <div class="racecard-title-group">
+            <h2 id="racecard-heading" class="section-title">お年玉競馬新聞（出馬表）</h2>
+            <span id="runner-count-note" class="section-meta">6頭立て・芝1600m 良</span>
+          </div>
+          <div class="paper-view-toggle" role="group" aria-label="出馬表の表示切替">
+            <button type="button" class="btn-chip paper-mode-btn is-active" data-mode="newspaper">競馬新聞</button>
+            <button type="button" class="btn-chip paper-mode-btn" data-mode="compact">簡易表示</button>
+          </div>
         </div>
+
+        <div id="paper-briefing" class="paper-briefing"></div>
 
         <form id="bet-form" novalidate>
           <fieldset class="horse-fieldset">
