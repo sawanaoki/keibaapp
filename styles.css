@@ -461,6 +461,14 @@ body {
   color: #fffdf5;
   margin-bottom: 0.65rem;
   min-height: 44px;
+  border: 1px solid transparent;
+  transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.commentary-bar.is-climax {
+  background: linear-gradient(90deg, #8f1d1d 0%, #5e1d21 48%, var(--turf-deep) 100%);
+  border-color: rgba(245, 196, 67, 0.85);
+  box-shadow: 0 0 0 1px rgba(245, 196, 67, 0.28);
 }
 
 .commentary-label {
@@ -472,6 +480,12 @@ body {
   font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.04em;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.commentary-bar.is-climax .commentary-label {
+  background: #d32f2f;
+  color: #fffdf5;
 }
 
 .commentary-text {
@@ -487,6 +501,12 @@ body {
   overflow: hidden;
   border: 1px solid var(--border-strong);
   background: #14452f;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.canvas-shell.is-climax {
+  border-color: #d99b18;
+  box-shadow: 0 0 0 2px rgba(211, 47, 47, 0.28), 0 8px 20px rgba(15, 42, 29, 0.22);
 }
 
 #race-canvas {

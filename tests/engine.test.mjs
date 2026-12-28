@@ -302,3 +302,53 @@ test('sampleFinishOrder and generateRaceSimulation honor pickedWinBoost accurate
   const simOff = generateRaceSimulation(horses, horses[0].id, createRng(123), { pickedWinBoost: 1 });
   assert.equal(simOff.pickedWinBoost, 1);
 });
+
+test('stretch duel choreography covers all styles, lead swaps, telemetry, and invariants', () => {
+  const horses = PRESETS[0].horses;
+  const rng = createRng(20261228);
+  const stylesSeen = new Set();
+  let sawDuelTelemetry = false;
+  let sawSeesawLeadSwap = false;
+
+  for (let run = 0; run < 40; run++) {
+    const sim = generateRaceSimulation(horses, horses[run % horses.length].id, rng);
+    stylesSeen.add(sim.duelStyle);
+    assert.ok(['seesaw', 'threeWay', 'lateCharge'].includes(sim.duelStyle));
+
+    for (const track of sim.tracks) {
+      assert.equal(evaluateHorseProgress(track, 0), 0);
+      assert.equal(evaluateHorseProgress(track, track.finishTime), 1);
+      assert.ok(Number.isFinite(track.last3F) && track.last3F >= 31.8 && track.last3F <= 38.5);
+      let prev = 0;
+      for (let t = 0.05; t <= sim.totalDuration + 0.001; t += 0.05) {
+        const cur = evaluateHorseProgress(track, t);
+        assert.ok(cur + 1e-12 >= prev, `Non-monotonic on run ${run}, ${track.name}`);
+        prev = cur;
+      }
+    }
+
+    const ordered = [...sim.tracks].sort((a, b) => a.finishTime - b.finishTime).map((t) => t.id);
+    assert.deepEqual(ordered, sim.finishOrder);
+
+    let prevLeader = null;
+    let swaps = 0;
+    for (let t = 10.0; t <= 14.15; t += 0.1) {
+      const snap = getRaceSnapshot(sim, t);
+      if (snap.duelIntensity > 0 && snap.contenderIds.length >= 2 && snap.duelLabel) {
+        sawDuelTelemetry = true;
+      }
+      const curLeader = snap.rankings[0].id;
+      if (prevLeader && curLeader !== prevLeader) swaps++;
+      prevLeader = curLeader;
+    }
+    if (sim.duelStyle === 'seesaw' && swaps >= 1) {
+      sawSeesawLeadSwap = true;
+    }
+  }
+
+  assert.equal(stylesSeen.has('seesaw'), true, 'Expected seesaw style');
+  assert.equal(stylesSeen.has('threeWay'), true, 'Expected threeWay style');
+  assert.equal(stylesSeen.has('lateCharge'), true, 'Expected lateCharge style');
+  assert.equal(sawDuelTelemetry, true, 'Expected active duel telemetry in stretch');
+  assert.equal(sawSeesawLeadSwap, true, 'Expected at least one seesaw lead swap in [10.0s, 14.15s]');
+});

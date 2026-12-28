@@ -85,6 +85,11 @@ class OtoshidamaApp {
     this.lastFrameMs = 0;
     this.stretchCuePlayed = false;
     this.shutterPlayed = false;
+    this.lastStretchLeaderId = null;
+    this.leadSwapCueCount = 0;
+    this.photoFreezeUntilMs = 0;
+    this.photoFreezeTriggered = false;
+    this.photoFreezeSnap = null;
     this.fanfareTimerId = null;
     this.resultTimerId = null;
     this.lastResultRecord = null;
@@ -114,7 +119,10 @@ class OtoshidamaApp {
       raceStatusTag: document.getElementById('race-status-tag'),
       distanceReadout: document.getElementById('distance-readout'),
       minimap: document.getElementById('minimap'),
+      commentaryBar: document.querySelector('.commentary-bar'),
+      commentaryLabel: document.querySelector('.commentary-label'),
       commentaryText: document.getElementById('commentary-text'),
+      canvasShell: document.querySelector('.canvas-shell'),
       canvas: document.getElementById('race-canvas'),
       raceControls: document.getElementById('race-controls'),
       pauseBtn: document.getElementById('pause-btn'),
@@ -641,6 +649,18 @@ class OtoshidamaApp {
     }
   }
 
+  setClimaxUi(active) {
+    if (this.dom.commentaryBar) {
+      this.dom.commentaryBar.classList.toggle('is-climax', active);
+    }
+    if (this.dom.canvasShell) {
+      this.dom.canvasShell.classList.toggle('is-climax', active);
+    }
+    if (this.dom.commentaryLabel) {
+      this.dom.commentaryLabel.textContent = active ? '白熱' : '実況';
+    }
+  }
+
   /* ---------- Race Execution ---------- */
   startRace() {
     if (this.isRaceBusy()) return;
@@ -663,7 +683,13 @@ class OtoshidamaApp {
     this.isPaused = false;
     this.stretchCuePlayed = false;
     this.shutterPlayed = false;
+    this.lastStretchLeaderId = null;
+    this.leadSwapCueCount = 0;
+    this.photoFreezeUntilMs = 0;
+    this.photoFreezeTriggered = false;
+    this.photoFreezeSnap = null;
     this.lastRenderedCommentary = '';
+    this.setClimaxUi(false);
     this.dom.pauseBtn.textContent = '一時停止';
     this.dom.pauseBtn.disabled = false;
     this.dom.skipToResultBtn.disabled = false;
@@ -695,18 +721,35 @@ class OtoshidamaApp {
   loopFrame(nowMs) {
     if (this.racePhase !== 'racing' || this.isPaused || !this.sim) return;
 
+    const reduced = this.renderer.isReducedMotion();
+
+    // Brief slit-camera photo-finish freeze on wire crossing
+    if (this.photoFreezeUntilMs > 0) {
+      if (nowMs < this.photoFreezeUntilMs && this.photoFreezeSnap) {
+        const elapsed = nowMs - (this.photoFreezeUntilMs - 240);
+        const photoFreezeProgress = Math.max(0, Math.min(1, elapsed / 240));
+        this.renderer.renderSnapshot(this.sim, this.photoFreezeSnap, { photoFreezeProgress });
+        this.lastFrameMs = nowMs;
+        this.rafId = window.requestAnimationFrame((t) => this.loopFrame(t));
+        return;
+      }
+      this.photoFreezeUntilMs = 0;
+      this.photoFreezeSnap = null;
+      this.lastFrameMs = nowMs;
+    }
+
     const dtSec = Math.min(0.05, Math.max(0, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
 
     const prevSnap = getRaceSnapshot(this.sim, this.simTime);
-    const reduced = this.renderer.isReducedMotion();
-    const inSlowMo =
-      this.sim.isPhotoFinish &&
-      !reduced &&
-      this.speedMultiplier <= 1.5 &&
-      prevSnap.leaderProgress >= 0.966 &&
-      !prevSnap.winnerCrossed;
-    const effectiveSpeed = inSlowMo ? Math.min(this.speedMultiplier, 0.36) : this.speedMultiplier;
+    let effectiveSpeed = this.speedMultiplier;
+    if (!reduced && this.speedMultiplier <= 1.5 && !prevSnap.winnerCrossed) {
+      if (this.sim.isPhotoFinish && prevSnap.leaderProgress >= 0.958) {
+        effectiveSpeed = Math.min(this.speedMultiplier, 0.30);
+      } else if (prevSnap.duelIntensity >= 0.55 && prevSnap.leaderProgress >= 0.970) {
+        effectiveSpeed = Math.min(this.speedMultiplier, 0.58);
+      }
+    }
 
     this.simTime = Math.min(this.sim.totalDuration, this.simTime + dtSec * effectiveSpeed);
 
@@ -714,18 +757,36 @@ class OtoshidamaApp {
     this.renderer.renderSnapshot(this.sim, snapshot);
     this.renderMinimap(snapshot);
     this.updateStageStatus('racing', snapshot.remainingMeters, snapshot.commentary);
+    this.setClimaxUi(snapshot.phase === 'racing' && snapshot.duelIntensity >= 0.42);
 
     if (snapshot.remainingMeters > 0) {
-      this.audio.playHoofBeat(effectiveSpeed * (snapshot.remainingMeters < 400 ? 1.25 : 1));
+      const hoofFactor = effectiveSpeed * (snapshot.remainingMeters < 400 ? 1.25 : 1);
+      this.audio.playHoofBeat(hoofFactor, snapshot.duelIntensity >= 0.5);
     }
     if (!this.stretchCuePlayed && snapshot.remainingMeters <= 320 && snapshot.remainingMeters > 0) {
       this.stretchCuePlayed = true;
       this.audio.playStretchCue();
       this.audio.playCrowdSwell();
     }
+
+    // Detect dramatic stretch lead swaps & trigger surge audio cue (up to 3 times)
+    if (snapshot.phase === 'racing' && snapshot.leaderProgress >= 0.68 && !snapshot.winnerCrossed && snapshot.rankings.length > 0) {
+      const curLeaderId = snapshot.rankings[0].id;
+      if (this.lastStretchLeaderId && curLeaderId !== this.lastStretchLeaderId && this.leadSwapCueCount < 3) {
+        this.leadSwapCueCount += 1;
+        this.audio.playDuelSurge();
+      }
+      this.lastStretchLeaderId = curLeaderId;
+    }
+
     if (!this.shutterPlayed && this.sim.isPhotoFinish && snapshot.winnerCrossed) {
       this.shutterPlayed = true;
       this.audio.playPhotoShutter();
+      if (!this.photoFreezeTriggered && !reduced && this.speedMultiplier <= 1.5) {
+        this.photoFreezeTriggered = true;
+        this.photoFreezeSnap = snapshot;
+        this.photoFreezeUntilMs = nowMs + 240;
+      }
     }
 
     if (snapshot.allFinished && this.simTime >= this.sim.totalDuration - 0.01) {
@@ -751,6 +812,7 @@ class OtoshidamaApp {
     if (this.racePhase === 'finished' || !this.sim) return;
     this.clearTimers();
     this.racePhase = 'finished';
+    this.setClimaxUi(false);
 
     const finalSnap = getRaceSnapshot(this.sim, this.sim.totalDuration);
     this.renderer.renderSnapshot(this.sim, finalSnap);
@@ -823,6 +885,7 @@ class OtoshidamaApp {
 
   prepareNextRound({ incrementRound = true, preserveArrival = true } = {}) {
     this.clearTimers();
+    this.setClimaxUi(false);
     if (incrementRound && this.lastResultRecord) {
       this.state.roundNumber += 1;
       saveState(this.state);
@@ -845,6 +908,8 @@ class OtoshidamaApp {
   }
 
   clearTimers() {
+    this.photoFreezeUntilMs = 0;
+    this.photoFreezeSnap = null;
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;

@@ -426,6 +426,113 @@ function findNormalizedTimeAtProgress(samples, targetProgress) {
   return 1;
 }
 
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-9, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function formatLiveGap(deltaProgress) {
+  const deltaSec = Math.max(0, Number(deltaProgress) || 0) * WINNER_FINISH_TIME;
+  if (deltaSec < 0.015) return 'ハナ差';
+  if (deltaSec < 0.04) return 'アタマ差';
+  if (deltaSec < 0.075) return 'クビ差';
+  if (deltaSec < 0.12) return '半馬身';
+  if (deltaSec < 0.18) return '3/4馬身';
+  if (deltaSec < 0.25) return '1馬身';
+  return formatMargin(deltaSec);
+}
+
+function recomputeTrackMetrics(track, winnerRealTime) {
+  const du = 1 / SAMPLE_STEPS;
+  track.endSpeed = Math.max(
+    0.04,
+    (track.samples[SAMPLE_STEPS] - track.samples[SAMPLE_STEPS - 1]) / (du * track.finishTime)
+  );
+  const u1000 = findNormalizedTimeAtProgress(track.samples, 0.625);
+  const rawLast3F = (1 - u1000) * track.finishTime * (winnerRealTime / WINNER_FINISH_TIME);
+  track.last3F = Math.round(Math.max(31.8, Math.min(38.5, rawLast3F)) * 10) / 10;
+}
+
+/**
+ * Shapes the top 2–3 finishers into a dramatic final-straight duel (seesaw, threeWay, or lateCharge)
+ * while strictly preserving monotonicity, start=0, end=1, and exact finish order.
+ */
+function applyStretchDuelChoreography(tracksByRank, winnerRealTime, rng) {
+  if (tracksByRank.length < 2) return 'solo';
+  const roll = rng();
+  const duelStyle = tracksByRank.length >= 3 && roll < 0.34
+    ? 'threeWay'
+    : roll < 0.76
+      ? 'seesaw'
+      : 'lateCharge';
+
+  const t1 = tracksByRank[0];
+  const t2 = tracksByRank[1];
+  const t3 = tracksByRank[2] || null;
+  const orig1 = Float64Array.from(t1.samples);
+  const orig2 = Float64Array.from(t2.samples);
+  const orig3 = t3 ? Float64Array.from(t3.samples) : null;
+
+  const spine = new Float64Array(SAMPLE_STEPS + 1);
+  for (let i = 0; i <= SAMPLE_STEPS; i++) {
+    spine[i] = duelStyle === 'threeWay' && orig3
+      ? (orig1[i] + orig2[i] + orig3[i]) / 3
+      : 0.5 * orig1[i] + 0.5 * orig2[i];
+  }
+
+  const gap12Prog = Math.max(0.001, (t2.finishTime - t1.finishTime) / WINNER_FINISH_TIME);
+  const gap13Prog = t3 ? Math.max(0.002, (t3.finishTime - t1.finishTime) / WINNER_FINISH_TIME) : 0;
+
+  for (let i = 1; i < SAMPLE_STEPS; i++) {
+    const u = i / SAMPLE_STEPS;
+    if (u <= 0.56) continue;
+    const blend = smoothstep(0.56, 0.74, u);
+    const p = Math.max(0, (u - 0.58) / 0.42);
+    const env = u > 0.58 && u < 1 ? Math.sin(Math.PI * p) : 0;
+
+    let d1 = 0;
+    let d2 = 0;
+    let d3 = 0;
+    if (duelStyle === 'seesaw') {
+      const wave = Math.sin(3.0 * Math.PI * p);
+      d1 = env * (-0.009 * wave);
+      d2 = env * ((0.0095 + gap12Prog * 0.75) * wave + 0.0025 * env);
+      d3 = env * (-0.007 - 0.004 * Math.cos(2 * Math.PI * p));
+    } else if (duelStyle === 'threeWay') {
+      d1 = env * (-0.0085 * Math.sin(2.0 * Math.PI * p) - 0.0025 * (1 - p));
+      d2 = env * ((0.0095 + gap12Prog * 0.7) * Math.sin(2.5 * Math.PI * p) + 0.002);
+      d3 = env * ((0.009 + gap13Prog * 0.75) * Math.sin(2.0 * Math.PI * (p - 0.22)) + 0.003);
+    } else {
+      // lateCharge
+      d1 = env * (-0.013 * Math.pow(1 - p, 1.25));
+      d2 = env * ((0.014 + gap12Prog * 0.75) * Math.sin(Math.PI * Math.pow(p, 0.85)));
+      d3 = env * (-0.006 * (1 - p));
+    }
+
+    t1.samples[i] = (1 - blend) * orig1[i] + blend * (spine[i] + d1);
+    t2.samples[i] = (1 - blend) * orig2[i] + blend * (spine[i] + d2);
+    if (t3 && orig3) {
+      const b3 = duelStyle === 'threeWay' ? blend : blend * 0.55;
+      t3.samples[i] = (1 - b3) * orig3[i] + b3 * (spine[i] + d3);
+    }
+  }
+
+  const minStep = 0.0005;
+  const touched = [t1, t2, t3].filter(Boolean);
+  for (const tr of touched) {
+    tr.samples[0] = 0;
+    for (let i = 1; i < SAMPLE_STEPS; i++) {
+      const minVal = tr.samples[i - 1] + minStep;
+      const maxVal = 1 - (SAMPLE_STEPS - i) * minStep;
+      tr.samples[i] = Math.max(minVal, Math.min(maxVal, tr.samples[i]));
+    }
+    tr.samples[SAMPLE_STEPS] = 1;
+    recomputeTrackMetrics(tr, winnerRealTime);
+  }
+
+  return duelStyle;
+}
+
 /**
  * Build a strictly monotonically increasing progress curve from (0,0) to (finishTime,1),
  * with subtle gate break variation, cohesive pack racing, late-straight rivalry choreography,
@@ -541,10 +648,11 @@ export function evaluateHorseProgress(track, t) {
 }
 
 /**
- * Build dynamic Japanese JRA-style live race commentary tuned to close-battle drama.
+ * Build dynamic Japanese JRA-style live race commentary tuned to close-battle drama,
+ * including real-time lead-swap and 差し返し calls detected along the final straight.
  */
 function buildCommentaryEvents(sim, pickedHorseId) {
-  const { tracks, finishOrder, totalFinishers, isPhotoFinish } = sim;
+  const { tracks, finishOrder, totalFinishers, isPhotoFinish, duelStyle } = sim;
   const byId = new Map(tracks.map((tr) => [tr.id, tr]));
   const picked = byId.get(pickedHorseId) || null;
   const winner = byId.get(finishOrder[0]);
@@ -575,9 +683,9 @@ function buildCommentaryEvents(sim, pickedHorseId) {
   const lStart = leaderAt(1.8);
   const lMid = leaderAt(5.2);
   const lTurn = leaderAt(8.6);
-  const lStretch = leaderAt(11.1);
+  const lStretch = leaderAt(10.3);
   const pickTurnRank = picked ? rankOfAt(picked.id, 8.6) : 0;
-  const pickStretchRank = picked ? rankOfAt(picked.id, 11.1) : 0;
+  const pickStretchRank = picked ? rankOfAt(picked.id, 10.3) : 0;
 
   const pickStretchNote = picked
     ? pickStretchRank === 1
@@ -586,6 +694,32 @@ function buildCommentaryEvents(sim, pickedHorseId) {
         ? `本命${picked.name}も${pickStretchRank}番手で圏内だ！`
         : `${picked.name}、大外から一気に脚を伸ばす！`
     : '';
+
+  // Detect authentic stretch lead swaps (up to 2 spaced calls)
+  const swapEvents = [];
+  const seenLeaderIds = new Set([leaderAt(10.0).id]);
+  let prevLeader = leaderAt(10.2);
+  let lastSwapTime = -Infinity;
+  for (let t = 10.35; t <= 13.6 + 1e-6; t += 0.15) {
+    const cur = leaderAt(t);
+    if (cur.id !== prevLeader.id) {
+      if (t >= 10.6 && t <= 13.25 && t - lastSwapTime >= 0.95 && swapEvents.length < 2) {
+        const rem = Math.max(20, Math.round((1 - evaluateHorseProgress(cur, t)) * RACE_DISTANCE_METERS));
+        let text = '';
+        if (seenLeaderIds.has(cur.id)) {
+          text = `残り${rem}m！おおっ、${cur.name}が差し返した！！${prevLeader.name}と意地の叩き合い！！`;
+        } else if (duelStyle === 'threeWay' && swapEvents.length >= 1) {
+          text = `残り${rem}m！外から${cur.name}が一気に先頭へ！3頭横一線の大激戦だ！！`;
+        } else {
+          text = `残り${rem}m！ここで${cur.name}が前に出た！${prevLeader.name}も食らいつく！！`;
+        }
+        swapEvents.push({ time: Number(t.toFixed(2)), text });
+        lastSwapTime = t;
+      }
+      seenLeaderIds.add(prevLeader.id);
+      prevLeader = cur;
+    }
+  }
 
   const goalText = isPhotoFinish && runnerUp
     ? `ゴーーールイン！！${winner.name}と${runnerUp.name}、鼻面の争い！写真判定級の大接戦（${winner.realTimeLabel}）！`
@@ -599,50 +733,78 @@ function buildCommentaryEvents(sim, pickedHorseId) {
       ? `内から${winner.name}、外から${runnerUp.name}！馬体が合った！どっちだ！！`
       : `残りわずか！${winner.name}が先頭でゴール板を駆け抜ける！`;
 
-  return [
+  const baseMilestones = [
     {
       time: 0.0,
       text: 'ゲートが開いた！まずまず揃ったスタート、各馬一斉に飛び出した！',
+      priority: 'normal',
     },
     {
       time: 1.8,
       text: `好スタートは${lStart.gate}番${lStart.name}！先手をうかがいますが、すぐ後ろに各馬がびっしり！`,
+      priority: 'normal',
     },
     {
       time: 5.2,
       text: `向こう正面600m通過！先頭は${lMid.gate}番${lMid.name}、馬群は一団で息詰まる攻防！`,
+      priority: 'normal',
     },
     {
       time: 8.6,
       text: picked
         ? `3〜4コーナー中間！馬群がぐっと凝縮！先頭${lTurn.name}、${picked.name}は現在${pickTurnRank}番手！`
         : `第4コーナーをカーブして馬群一団！いよいよ最後の直線へ！先頭は${lTurn.name}！`,
+      priority: 'normal',
     },
     {
-      time: 10.6,
+      time: 10.3,
       text: `最後の直線400m！${lStretch.name}を先頭に横一線の叩き合い！${pickStretchNote}`.trim(),
+      priority: 'normal',
     },
     {
-      time: 12.1,
-      text: picked && picked.id === winner.id
-        ? `残り200m！きたきた！${winner.name}が脚を伸ばす！${runnerUp ? `${runnerUp.name}とビッシリ並んだ！` : ''}`
-        : `残り200m！${lStretch.name}が粘る！外から差し勢が殺到、激しい追い比べ！`,
-    },
-    {
-      time: 13.3,
+      time: 13.45,
       text: climaxText,
+      priority: 'must',
     },
     {
       time: WINNER_FINISH_TIME,
       text: goalText,
+      priority: 'must',
     },
-  ].filter((ev) => ev.text && totalFinishers > 0);
+  ];
+
+  const merged = [
+    ...baseMilestones,
+    ...swapEvents.map((ev) => ({ ...ev, priority: 'swap' })),
+  ].sort((a, b) => a.time - b.time);
+
+  const kept = [];
+  for (const ev of merged) {
+    if (!ev.text || totalFinishers <= 0) continue;
+    if (ev.priority === 'must') {
+      // Drop any earlier non-must event too close to climax/goal
+      while (kept.length > 0 && kept[kept.length - 1].priority !== 'must' && ev.time - kept[kept.length - 1].time < 0.7) {
+        kept.pop();
+      }
+      kept.push(ev);
+      continue;
+    }
+    if (kept.length > 0 && ev.time - kept[kept.length - 1].time < 0.7) {
+      if (ev.priority === 'swap' && kept[kept.length - 1].priority === 'normal') {
+        kept[kept.length - 1] = ev;
+      }
+      continue;
+    }
+    kept.push(ev);
+  }
+
+  return kept.map(({ time, text }) => ({ time, text }));
 }
 
 /**
  * Generates a full race simulation object with exact odds-driven finish order,
- * ultra-tight photo-finish margins, realistic JRA race clock & 上がり3F splits,
- * and guaranteed smooth, monotonic trajectories.
+ * ultra-tight photo-finish margins, dramatic stretch-duel choreography,
+ * realistic JRA race clock & 上がり3F splits, and guaranteed smooth, monotonic trajectories.
  */
 export function generateRaceSimulation(horses, pickedHorseId = null, rng = Math.random, options = {}) {
   const safeHorses = horses.map((h, idx) => ({
@@ -698,6 +860,9 @@ export function generateRaceSimulation(horses, pickedHorseId = null, rng = Math.
     prevFinishTime = finishTime;
   });
 
+  // Choreograph dramatic final-straight duel while tracks are still ordered by rank
+  const duelStyle = applyStretchDuelChoreography(tracks, winnerRealTime, rng);
+
   // Mark fastest 上がり3F
   const minLast3F = tracks.reduce((min, tr) => Math.min(min, tr.last3F), Infinity);
   for (const tr of tracks) {
@@ -718,6 +883,7 @@ export function generateRaceSimulation(horses, pickedHorseId = null, rng = Math.
     horses: safeHorses,
     pickedHorseId,
     pickedWinBoost,
+    duelStyle,
     finishOrder,
     winnerId: finishOrder[0],
     totalFinishers: finishOrder.length,
@@ -759,6 +925,7 @@ export function getRaceSnapshot(sim, t) {
       progress,
       speed,
       surging,
+      inDuel: false,
       finished,
       finishTime: track.finishTime,
       realTimeLabel: track.realTimeLabel,
@@ -786,6 +953,8 @@ export function getRaceSnapshot(sim, t) {
   });
 
   const leaderProgress = rankings.length > 0 ? rankings[0].progress : 0;
+  const secondProgress = rankings.length > 1 ? rankings[1].progress : 0;
+  const leadGapProgress = Math.max(0, leaderProgress - secondProgress);
   const remainingMeters = Math.max(0, Math.round((1 - leaderProgress) * RACE_DISTANCE_METERS));
   const winnerCrossed = clampedT >= sim.winnerFinishTime - 1e-5;
   const photoFinishZone = Boolean(sim.isPhotoFinish && leaderProgress >= 0.962 && !winnerCrossed);
@@ -809,6 +978,35 @@ export function getRaceSnapshot(sim, t) {
     phase = 'racing';
   }
 
+  const inStretch = phase === 'racing' && leaderProgress >= 0.64 && !winnerCrossed;
+  const contenderIds = inStretch
+    ? rankings.filter((r) => leaderProgress - r.progress <= 0.020).map((r) => r.id)
+    : [];
+  const isDuel = inStretch && contenderIds.length >= 2;
+  const closeness = Math.max(0, Math.min(1, 1 - (leadGapProgress - 0.004) / 0.022));
+  const stretchRamp = smoothstep(0.64, 0.90, leaderProgress);
+  const duelIntensity = isDuel ? Math.max(0, Math.min(1, stretchRamp * (0.45 + 0.55 * closeness))) : 0;
+  let duelType = null;
+  if (isDuel) {
+    duelType = rankings.length >= 3 && leaderProgress - rankings[2].progress <= 0.018
+      ? 'threeWay'
+      : leadGapProgress <= 0.008
+        ? 'neckAndNeck'
+        : 'duel';
+  }
+  const duelLabel = !isDuel
+    ? ''
+    : duelType === 'threeWay'
+      ? '3頭横一線！'
+      : duelType === 'neckAndNeck'
+        ? `並んだ！${formatLiveGap(leadGapProgress)}`
+        : `叩き合い！${formatLiveGap(leadGapProgress)}`;
+
+  const contenderSet = new Set(contenderIds);
+  states.forEach((s) => {
+    s.inDuel = contenderSet.has(s.id);
+  });
+
   return {
     time: clampedT,
     phase,
@@ -816,6 +1014,11 @@ export function getRaceSnapshot(sim, t) {
     remainingMeters,
     displayClockLabel,
     photoFinishZone,
+    duelIntensity,
+    duelType,
+    duelLabel,
+    contenderIds,
+    leadGapProgress,
     commentary,
     states,
     rankings,

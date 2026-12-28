@@ -143,10 +143,11 @@ export class RaceRenderer {
     });
   }
 
-  renderSnapshot(sim, snapshot) {
-    this.lastRenderArgs = { mode: 'snapshot', sim, snapshot };
+  renderSnapshot(sim, snapshot, extra = {}) {
+    this.lastRenderArgs = { mode: 'snapshot', sim, snapshot, extra };
     const leaderP = snapshot.leaderProgress;
     const leaderWorldX = START_X + leaderP * WORLD_LENGTH;
+    const photoFreezeProgress = extra?.photoFreezeProgress || 0;
 
     // Keep leader near ~64% of viewport on desktop, ~60% on narrow screens; clamp cleanly to finish line
     const anchorRatio = this.width < 520 ? 0.58 : 0.65;
@@ -175,14 +176,21 @@ export class RaceRenderer {
 
     const gateOpenFactor = Math.min(1, snapshot.time / 0.45);
 
-    // Emit turf particles behind hooves when moving
-    if (snapshot.phase === 'racing' && !this.isReducedMotion()) {
+    // Emit turf particles behind hooves when moving (freeze particles during photo freeze)
+    if (snapshot.phase === 'racing' && photoFreezeProgress <= 0 && !this.isReducedMotion()) {
       const layout = this.getLayout(snapshot.states.length);
       for (let i = 0; i < snapshot.states.length; i++) {
         const s = snapshot.states[i];
-        if (s.speed > 0.03 && Math.random() < (s.surging ? 0.58 : 0.30)) {
+        const emitChance = s.inDuel ? 0.72 : s.surging ? 0.58 : 0.30;
+        if (s.speed > 0.03 && Math.random() < emitChance) {
           const wx = START_X + s.progress * WORLD_LENGTH - 52;
           const wy = layout.turfTop + (i + 0.68) * layout.laneH + (Math.random() - 0.5) * 6;
+          let color = '#523A24';
+          if (s.inDuel && Math.random() < 0.42) {
+            color = s.id === sim.pickedHorseId ? '#F5C443' : '#FDE68A';
+          } else if (s.surging && Math.random() < 0.30) {
+            color = '#F5C443';
+          }
           this.particles.push({
             x: wx,
             y: wy,
@@ -190,25 +198,27 @@ export class RaceRenderer {
             vy: -(20 + Math.random() * 38),
             life: 0,
             maxLife: 0.36 + Math.random() * 0.25,
-            size: s.surging ? 3.2 : 2.3,
-            color: s.surging && Math.random() < 0.30 ? '#F5C443' : '#523A24',
+            size: s.inDuel ? 3.4 : s.surging ? 3.2 : 2.3,
+            color,
           });
         }
       }
     }
 
     // Update existing particles
-    const nextParticles = [];
-    for (const p of this.particles) {
-      p.life += 0.016;
-      if (p.life < p.maxLife) {
-        p.x += p.vx * 0.016;
-        p.y += p.vy * 0.016;
-        p.vy += 120 * 0.016;
-        nextParticles.push(p);
+    if (photoFreezeProgress <= 0) {
+      const nextParticles = [];
+      for (const p of this.particles) {
+        p.life += 0.016;
+        if (p.life < p.maxLife) {
+          p.x += p.vx * 0.016;
+          p.y += p.vy * 0.016;
+          p.vy += 120 * 0.016;
+          nextParticles.push(p);
+        }
       }
+      this.particles = nextParticles.slice(-160);
     }
-    this.particles = nextParticles.slice(-140);
 
     this.drawScene({
       time: snapshot.time,
@@ -220,6 +230,10 @@ export class RaceRenderer {
       remainingMeters: snapshot.remainingMeters,
       displayClockLabel: snapshot.displayClockLabel,
       photoFinishZone: snapshot.photoFinishZone,
+      duelIntensity: snapshot.duelIntensity || 0,
+      duelType: snapshot.duelType || null,
+      duelLabel: snapshot.duelLabel || '',
+      photoFreezeProgress,
       phase: snapshot.phase,
       cameraX: this.cameraX,
       showPreBanner: false,
@@ -237,6 +251,10 @@ export class RaceRenderer {
     remainingMeters = 1600,
     displayClockLabel = '0:00.0',
     photoFinishZone = false,
+    duelIntensity = 0,
+    duelType = null,
+    duelLabel = '',
+    photoFreezeProgress = 0,
     phase = 'pre',
     cameraX,
     winnerCrossed = false,
@@ -247,9 +265,23 @@ export class RaceRenderer {
     const palette = this.computePalette();
     const layout = this.getLayout(states.length);
     const reduced = this.isReducedMotion();
+    const leaderSX = rankings.length > 0
+      ? START_X + rankings[0].progress * WORLD_LENGTH - cameraX
+      : w * 0.6;
+    const zoom = reduced ? 1 : 1 + duelIntensity * (w < 500 ? 0.07 : 0.11) + (photoFreezeProgress > 0 ? 0.06 : 0);
 
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
+
+    // Zoomed world layer (HUD, duel/photo pills, and vignette stay unscaled & razor sharp)
+    ctx.save();
+    if (zoom > 1.001) {
+      const pivotX = Math.max(w * 0.35, Math.min(w * 0.75, leaderSX));
+      const pivotY = layout.turfTop + layout.turfH * 0.52;
+      ctx.translate(pivotX, pivotY);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-pivotX, -pivotY);
+    }
 
     // 1. Sky Gradient with 初日の出 glow
     const skyGrad = ctx.createLinearGradient(0, 0, 0, layout.skyH + 14);
@@ -338,17 +370,38 @@ export class RaceRenderer {
       ctx.fillStyle = palette.standShadow;
       ctx.fillRect(bx, standY + 9, 4, standH - 9);
 
-      // Stylized cheerful crowd dots
+      // Stylized cheerful crowd dots (bounce & wave flags during stretch battles!)
       const seed = Math.abs(b * 37);
+      const cheering = phase === 'racing' && leaderProgress > 0.65 && !reduced;
       for (let c = 0; c < 6; c++) {
         const dotX = bx + 12 + c * 12;
-        const dotY = standY + standH * 0.48 + ((seed + c * 11) % 7) - 3;
+        const bounce = cheering
+          ? Math.sin(time * 10 + b * 1.7 + c) * 2.2 * (0.45 + duelIntensity * 0.8)
+          : 0;
+        const dotY = standY + standH * 0.48 + ((seed + c * 11) % 7) - 3 + bounce;
         const col = palette.crowdColors[(seed + c * 3) % palette.crowdColors.length];
         ctx.fillStyle = col;
-        ctx.globalAlpha = 0.68;
+        ctx.globalAlpha = cheering ? 0.88 : 0.68;
         ctx.beginPath();
         ctx.arc(dotX, dotY, 3.1, 0, Math.PI * 2);
         ctx.fill();
+
+        if (duelIntensity > 0.35 && Math.abs(b) % 2 === 0 && (c === 1 || c === 4) && !reduced) {
+          const sway = Math.sin(time * 9 + b + c) * 3.5;
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(dotX, dotY - 2);
+          ctx.lineTo(dotX + sway * 0.4, dotY - 12);
+          ctx.stroke();
+          ctx.fillStyle = c === 1 ? '#F5C443' : '#C62828';
+          ctx.beginPath();
+          ctx.moveTo(dotX + sway * 0.4, dotY - 12);
+          ctx.lineTo(dotX + sway * 0.4 + 7, dotY - 9.5);
+          ctx.lineTo(dotX + sway * 0.4, dotY - 7);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
       ctx.globalAlpha = 1;
     }
@@ -538,6 +591,18 @@ export class RaceRenderer {
         ctx.restore();
       }
 
+      // Photo-finish slit-camera wire flash sweep on freeze frame
+      if (photoFreezeProgress > 0) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 250, 224, ${(0.92 * (1 - photoFreezeProgress * 0.65)).toFixed(3)})`;
+        ctx.lineWidth = 3.5 - photoFreezeProgress * 1.5;
+        ctx.beginPath();
+        ctx.moveTo(finishSX, layout.turfTop - 44);
+        ctx.lineTo(finishSX, layout.turfBottom);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // Finish board pole (above top rail)
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(finishSX - 3, layout.turfTop - 52, 6, 52);
@@ -559,12 +624,33 @@ export class RaceRenderer {
       ctx.restore();
     }
 
-    // 4. Particles (behind horses)
+    // 4. Nose-comparison vertical guide during tight stretch duels
+    if (duelIntensity >= 0.45 && !winnerCrossed && rankings.length >= 2) {
+      const leadX = START_X + rankings[0].progress * WORLD_LENGTH - cameraX;
+      const secondX = START_X + rankings[1].progress * WORLD_LENGTH - cameraX;
+      const span = leadX - secondX;
+      ctx.save();
+      if (span >= 0 && span <= 52) {
+        ctx.fillStyle = 'rgba(245, 196, 67, 0.10)';
+        ctx.fillRect(secondX, layout.turfTop, span, layout.turfH);
+      }
+      ctx.strokeStyle = 'rgba(245, 196, 67, 0.42)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(leadX, layout.turfTop);
+      ctx.lineTo(leadX, layout.turfBottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // 5. Particles (behind horses)
     for (const p of this.particles) {
       const px = p.x - cameraX;
       if (px < -10 || px > w + 10) continue;
       const alpha = Math.max(0, 1 - p.life / p.maxLife);
-      ctx.globalAlpha = alpha * 0.72;
+      ctx.globalAlpha = alpha * 0.78;
       ctx.fillStyle = p.color;
       ctx.beginPath();
       ctx.arc(px, p.y, p.size, 0, Math.PI * 2);
@@ -572,7 +658,7 @@ export class RaceRenderer {
     }
     ctx.globalAlpha = 1;
 
-    // 5. Horses & Jockeys (top to bottom by lane; nose aligns strictly to START_X + progress * WORLD_LENGTH)
+    // 6. Horses & Jockeys (top to bottom by lane; nose aligns strictly to START_X + progress * WORLD_LENGTH)
     for (let i = 0; i < states.length; i++) {
       const s = states[i];
       const worldX = START_X + s.progress * WORLD_LENGTH;
@@ -581,14 +667,29 @@ export class RaceRenderer {
       const isPicked = s.id === pickedHorseId;
       const scale = Math.max(0.68, Math.min(1.06, layout.laneH / 40));
 
-      // Speed streak lines when surging in final stretch
-      if (s.surging && !reduced) {
+      // Ground duel highlight ribbon under contending horses
+      if (s.inDuel && duelIntensity >= 0.25) {
+        const ly = layout.turfTop + i * layout.laneH;
         ctx.save();
-        ctx.strokeStyle = isPicked ? 'rgba(245, 196, 67, 0.85)' : 'rgba(255, 255, 255, 0.55)';
-        ctx.lineWidth = isPicked ? 2.4 : 1.6;
-        for (let l = 0; l < 3; l++) {
-          const ly = cy - 10 + l * 8;
-          const len = 18 + ((time * 120 + l * 13 + i * 7) % 18);
+        ctx.fillStyle = isPicked
+          ? 'rgba(245, 196, 67, 0.18)'
+          : 'rgba(255, 253, 245, 0.10)';
+        ctx.fillRect(Math.max(0, sx - 80 * scale), ly + 1, 96 * scale, layout.laneH - 2);
+        ctx.restore();
+      }
+
+      // Speed streak lines when surging or dueling in final stretch
+      if ((s.surging || s.inDuel) && !reduced) {
+        const duelBoost = s.inDuel ? 1 : 0;
+        ctx.save();
+        ctx.strokeStyle = isPicked
+          ? (duelBoost ? 'rgba(245, 196, 67, 0.95)' : 'rgba(245, 196, 67, 0.85)')
+          : (duelBoost ? 'rgba(255, 248, 220, 0.78)' : 'rgba(255, 255, 255, 0.55)');
+        ctx.lineWidth = isPicked ? (duelBoost ? 2.8 : 2.4) : (duelBoost ? 2.1 : 1.6);
+        const streakCount = duelBoost ? 4 : 3;
+        for (let l = 0; l < streakCount; l++) {
+          const ly = cy - 12 + l * (duelBoost ? 7 : 8);
+          const len = (duelBoost ? 24 : 18) + ((time * 135 + l * 13 + i * 7) % 20);
           ctx.beginPath();
           ctx.moveTo(sx - 58 * scale, ly);
           ctx.lineTo(sx - 58 * scale - len, ly);
@@ -597,10 +698,13 @@ export class RaceRenderer {
         ctx.restore();
       }
 
-      this.drawHorseAndJockey(ctx, sx, cy, scale, s, time, isPicked, reduced);
+      this.drawHorseAndJockey(ctx, sx, cy, scale, s, time, isPicked, reduced, duelIntensity);
     }
 
-    // 6. Lower apron / inner rail
+    // End zoomed world transform so lower apron, caption, and overlays remain crisp & uncropped
+    ctx.restore();
+
+    // 7. Lower apron / inner rail
     ctx.fillStyle = palette.rail;
     ctx.fillRect(0, layout.turfBottom, w, 4);
     ctx.fillStyle = palette.apron;
@@ -612,7 +716,23 @@ export class RaceRenderer {
     ctx.textBaseline = 'middle';
     ctx.fillText('東京芝1600m（特設コース）', 12, layout.turfBottom + 12);
 
-    // 7. Compact JRA Broadcast HUD overlay during racing/finished
+    // 8. Subtle cinematic edge vignette during intense stretch duels
+    if (duelIntensity > 0.25 && !reduced) {
+      const vigAlpha = (0.24 * duelIntensity).toFixed(3);
+      const topVig = ctx.createLinearGradient(0, 0, 0, 26);
+      topVig.addColorStop(0, `rgba(8, 28, 18, ${vigAlpha})`);
+      topVig.addColorStop(1, 'rgba(8, 28, 18, 0)');
+      ctx.fillStyle = topVig;
+      ctx.fillRect(0, 0, w, 26);
+
+      const botVig = ctx.createLinearGradient(0, h - 20, 0, h);
+      botVig.addColorStop(0, 'rgba(8, 28, 18, 0)');
+      botVig.addColorStop(1, `rgba(8, 28, 18, ${vigAlpha})`);
+      ctx.fillStyle = botVig;
+      ctx.fillRect(0, h - 20, w, 20);
+    }
+
+    // 9. Compact JRA Broadcast HUD overlay during racing/finished
     if ((phase === 'racing' || phase === 'finished') && rankings.length > 0) {
       this.drawBroadcastHud(ctx, w, {
         rankings,
@@ -624,12 +744,12 @@ export class RaceRenderer {
       });
     }
 
-    // 8. Subtle PHOTO FINISH corner pill (steady, zero rapid flashing per WCAG 2.3.1)
-    if (photoFinishZone) {
+    // 10. Top-right PHOTO FINISH or Live Duel status pill (steady, zero rapid flashing per WCAG 2.3.1)
+    if (photoFinishZone || photoFreezeProgress > 0) {
       const pillW = w < 440 ? 116 : 138;
       const pillH = 26;
       const px = w - pillW - 10;
-      const py = 10;
+      const py = w < 500 ? 6 : 10;
       ctx.save();
       ctx.fillStyle = 'rgba(150, 20, 20, 0.92)';
       ctx.strokeStyle = '#F5C443';
@@ -644,6 +764,26 @@ export class RaceRenderer {
       ctx.textBaseline = 'middle';
       ctx.fillText('写真判定 / PHOTO', px + pillW / 2, py + pillH / 2 + 0.5);
       ctx.restore();
+    } else if (duelLabel && duelIntensity >= 0.25 && phase === 'racing') {
+      const compact = w < 440;
+      ctx.save();
+      ctx.font = `bold ${compact ? 10 : 11}px system-ui, -apple-system, sans-serif`;
+      const pillW = Math.max(compact ? 94 : 112, ctx.measureText(duelLabel).width + 20);
+      const pillH = compact ? 22 : 26;
+      const px = w - pillW - 10;
+      const py = compact ? 6 : 10;
+      ctx.fillStyle = duelType === 'threeWay' ? 'rgba(130, 22, 22, 0.92)' : 'rgba(154, 27, 27, 0.90)';
+      ctx.strokeStyle = '#F5C443';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(px, py, pillW, pillH, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFFDF5';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(duelLabel, px + pillW / 2, py + pillH / 2 + 0.5);
+      ctx.restore();
     }
 
     ctx.restore();
@@ -652,12 +792,12 @@ export class RaceRenderer {
   drawBroadcastHud(ctx, canvasWidth, { rankings, pickedHorseId, displayClockLabel, remainingMeters, leaderProgress, phase }) {
     const compact = canvasWidth < 500;
     const boxW = compact ? 132 : 168;
-    const rowH = compact ? 15 : 17;
+    const rowH = compact ? 13.5 : 17;
     const topCount = Math.min(3, rankings.length);
-    const headerH = compact ? 20 : 22;
-    const boxH = headerH + topCount * rowH + 6;
-    const x = 8;
-    const y = 8;
+    const headerH = compact ? 17 : 22;
+    const boxH = headerH + topCount * rowH + (compact ? 4 : 6);
+    const x = compact ? 6 : 8;
+    const y = compact ? 6 : 8;
 
     let stageLabel = '序盤';
     if (phase === 'finished' || remainingMeters <= 0) stageLabel = 'GOAL';
@@ -677,13 +817,13 @@ export class RaceRenderer {
 
     // Header row: clock + stage
     ctx.fillStyle = '#F5C443';
-    ctx.font = `bold ${compact ? 10 : 11}px system-ui, -apple-system, sans-serif`;
+    ctx.font = `bold ${compact ? 9.5 : 11}px system-ui, -apple-system, sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(displayClockLabel, x + 7, y + headerH / 2 + 0.5);
 
     ctx.fillStyle = '#E5F2EA';
-    ctx.font = `bold ${compact ? 9 : 10}px system-ui, -apple-system, sans-serif`;
+    ctx.font = `bold ${compact ? 8.5 : 10}px system-ui, -apple-system, sans-serif`;
     ctx.textAlign = 'right';
     ctx.fillText(stageLabel, x + boxW - 7, y + headerH / 2 + 0.5);
 
@@ -697,7 +837,7 @@ export class RaceRenderer {
     // Top 3 runners live order
     for (let i = 0; i < topCount; i++) {
       const r = rankings[i];
-      const ry = y + headerH + 3 + i * rowH + rowH / 2;
+      const ry = y + headerH + (compact ? 2 : 3) + i * rowH + rowH / 2;
       const waku = getWakuColor(r.gate);
       const isPicked = r.id === pickedHorseId;
 
@@ -707,37 +847,38 @@ export class RaceRenderer {
       }
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = `bold ${compact ? 9 : 10}px system-ui, sans-serif`;
+      ctx.font = `bold ${compact ? 8.5 : 10}px system-ui, sans-serif`;
       ctx.textAlign = 'left';
       ctx.fillText(String(i + 1), x + 7, ry + 0.5);
 
+      const badgeSize = compact ? 9.5 : 11;
       ctx.fillStyle = waku.bg;
-      ctx.fillRect(x + 17, ry - 5.5, 11, 11);
+      ctx.fillRect(x + 17, ry - badgeSize / 2, badgeSize, badgeSize);
       ctx.strokeStyle = waku.border === '#FFFFFF' ? '#4B5563' : 'rgba(255,255,255,0.4)';
       ctx.lineWidth = 0.7;
-      ctx.strokeRect(x + 17, ry - 5.5, 11, 11);
+      ctx.strokeRect(x + 17, ry - badgeSize / 2, badgeSize, badgeSize);
       ctx.fillStyle = waku.text;
-      ctx.font = 'bold 8px system-ui, sans-serif';
+      ctx.font = `bold ${compact ? 7.5 : 8}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText(String(r.gate), x + 22.5, ry + 0.5);
+      ctx.fillText(String(r.gate), x + 17 + badgeSize / 2, ry + 0.5);
 
       const maxChars = compact ? 6 : 8;
       const shortName = r.name.length > maxChars ? `${r.name.slice(0, maxChars)}…` : r.name;
       ctx.fillStyle = isPicked ? '#FCE69B' : '#FFFFFF';
-      ctx.font = `${isPicked ? 'bold' : 'normal'} ${compact ? 9.5 : 10}px system-ui, -apple-system, sans-serif`;
+      ctx.font = `${isPicked ? 'bold' : 'normal'} ${compact ? 9 : 10}px system-ui, -apple-system, sans-serif`;
       ctx.textAlign = 'left';
-      ctx.fillText(shortName, x + 33, ry + 0.5);
+      ctx.fillText(shortName, x + (compact ? 31 : 33), ry + 0.5);
     }
 
     ctx.restore();
   }
 
-  drawHorseAndJockey(ctx, x, y, scale, state, time, isPicked, reduced) {
+  drawHorseAndJockey(ctx, x, y, scale, state, time, isPicked, reduced, duelIntensity = 0) {
     const coat = getCoatColor(state.coat);
     const waku = getWakuColor(state.gate);
     const isMoving = state.speed > 0.015;
-    const driving = isMoving && state.progress > 0.76 && !state.finished;
-    const gallopSpeed = 14 + state.speed * (driving ? 135 : 112);
+    const driving = isMoving && (state.progress > 0.72 || state.inDuel) && !state.finished;
+    const gallopSpeed = 14 + state.speed * (driving ? 138 : 112);
     const phase = reduced ? 0 : time * gallopSpeed + state.gate * 1.1;
     const bob = isMoving && !reduced ? Math.sin(phase) * (driving ? 1.8 : 2.2) : 0;
     const stretch = isMoving && !reduced ? Math.cos(phase) * 0.65 : 0;
@@ -755,17 +896,17 @@ export class RaceRenderer {
     ctx.ellipse(-2, 13 - bob * 0.6, 20 + driveLean * 2, 4.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Picked horse golden highlight halo
+    // Picked horse golden highlight halo (intensifies in duels)
     if (isPicked) {
-      ctx.strokeStyle = 'rgba(245, 196, 67, 0.85)';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = state.inDuel ? '#F5C443' : 'rgba(245, 196, 67, 0.85)';
+      ctx.lineWidth = state.inDuel ? 2.6 : 2;
       ctx.beginPath();
-      ctx.ellipse(-2, 13 - bob * 0.6, 24, 6.2, 0, 0, Math.PI * 2);
+      ctx.ellipse(-2, 13 - bob * 0.6, state.inDuel ? 26 : 24, state.inDuel ? 6.8 : 6.2, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
     // Back legs (darker shadow)
-    const legSwing = driving ? 0.68 : 0.58;
+    const legSwing = driving ? 0.70 : 0.58;
     const legAngle = (offset) => (isMoving && !reduced ? Math.sin(phase + offset) * legSwing : 0.05 * Math.sin(offset));
     this.drawLeg(ctx, -12, 4, legAngle(0.0), coat.shadow, 1.0);
     this.drawLeg(ctx, 8, 4, legAngle(Math.PI * 0.85), coat.shadow, 1.0);
@@ -827,6 +968,16 @@ export class RaceRenderer {
     ctx.ellipse(25.8, -11 + headPitch + headDrop, 6.2, 3.7, 0.32 + driveLean * 0.14, 0, Math.PI * 2);
     ctx.fill();
 
+    // Faint breath / steam puffs during hard stretch duel
+    if (driving && state.inDuel && !reduced) {
+      const puffT = (time * 3.2 + state.gate * 0.7) % 1;
+      const puffAlpha = (1 - puffT) * 0.45;
+      ctx.fillStyle = `rgba(255, 255, 255, ${puffAlpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(31.5 - puffT * 8, -8 + headPitch + headDrop - puffT * 4, 2 + puffT * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Ear
     ctx.fillStyle = coat.shadow;
     ctx.beginPath();
@@ -848,7 +999,7 @@ export class RaceRenderer {
     ctx.textBaseline = 'middle';
     ctx.fillText(String(state.gate), -3.5, -1.8);
 
-    // Jockey silks (deeper crouch & rhythmic arm pumping during final-straight drive!)
+    // Jockey silks (deeper crouch, whip action & rhythmic arm pumping during final-straight drive!)
     const pump = driving && !reduced ? Math.sin(phase * 1.15) * 3.0 : 0;
     ctx.save();
     ctx.translate(1 + driveLean * 1.5, -12 + driveLean * 1.8);
@@ -859,6 +1010,21 @@ export class RaceRenderer {
     ctx.moveTo(0, 2);
     ctx.lineTo(-4, 7 - driveLean);
     ctx.stroke();
+
+    // Whip sweep behind jockey when driving
+    if (driving && !reduced) {
+      const whipAngle = Math.sin(time * 16 + state.gate * 1.9) * 0.55;
+      ctx.save();
+      ctx.translate(-3, -3);
+      ctx.rotate(-0.45 + whipAngle);
+      ctx.strokeStyle = '#1F2937';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-14, -6);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Torso silks in Waku color
     ctx.fillStyle = waku.bg;
@@ -902,16 +1068,17 @@ export class RaceRenderer {
     ctx.lineTo(28.5, -9 + headPitch + headDrop);
     ctx.stroke();
 
-    // Name tag above horse (compact badge)
+    // Name / live rank badge above horse during duels
     if (isPicked) {
-      const label = '★ 本命';
+      const inLiveRankMode = state.inDuel && duelIntensity >= 0.30;
+      const label = inLiveRankMode ? `★ ${state.liveRank}位` : '★ 本命';
       ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
       const tw = ctx.measureText(label).width + 10;
       const bx = -tw / 2 + 2;
       const by = -38;
       ctx.fillStyle = '#F5C443';
-      ctx.strokeStyle = '#7A4F01';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = inLiveRankMode && state.liveRank === 1 ? '#C62828' : '#7A4F01';
+      ctx.lineWidth = inLiveRankMode && state.liveRank === 1 ? 1.6 : 1;
       ctx.beginPath();
       ctx.roundRect(bx, by, tw, 14, 7);
       ctx.fill();
@@ -920,6 +1087,23 @@ export class RaceRenderer {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, bx + tw / 2, by + 7.2);
+    } else if (state.inDuel && duelIntensity >= 0.30 && state.liveRank <= 3) {
+      const label = `${state.liveRank}位`;
+      ctx.font = 'bold 9.5px system-ui, -apple-system, sans-serif';
+      const tw = ctx.measureText(label).width + 9;
+      const bx = -tw / 2 + 2;
+      const by = -36;
+      ctx.fillStyle = waku.bg;
+      ctx.strokeStyle = waku.border === '#FFFFFF' ? '#4B5563' : '#FFFFFF';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw, 13, 6.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = waku.text;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx + tw / 2, by + 6.8);
     }
 
     ctx.restore();

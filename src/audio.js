@@ -120,15 +120,28 @@ export class RaceAudio {
   }
 
   /**
-   * Subtle muffled hoof rhythm tick throttled by tempo.
+   * Subtle muffled hoof rhythm tick throttled by tempo; doubles & intensifies during duels.
    */
-  playHoofBeat(speedFactor = 1) {
+  playHoofBeat(speedFactor = 1, intense = false) {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
     const nowMs = performance.now();
-    const minInterval = Math.max(95, 220 / Math.max(0.7, speedFactor));
+    const minInterval = intense
+      ? Math.max(78, 195 / Math.max(0.7, speedFactor))
+      : Math.max(95, 220 / Math.max(0.7, speedFactor));
     if (nowMs - this.lastHoofTime < minInterval) return;
     this.lastHoofTime = nowMs;
-    this.noiseBurst(0, 0.045, { gain: 0.025, filterFreq: 260 + Math.random() * 140, q: 2.4 });
+    this.noiseBurst(0, 0.045, {
+      gain: intense ? 0.036 : 0.025,
+      filterFreq: 260 + Math.random() * 140,
+      q: 2.4,
+    });
+    if (intense) {
+      this.noiseBurst(0.055, 0.035, {
+        gain: 0.022,
+        filterFreq: 320 + Math.random() * 120,
+        q: 2.2,
+      });
+    }
   }
 
   /**
@@ -142,12 +155,12 @@ export class RaceAudio {
   }
 
   /**
-   * Subtle filtered pink-noise stadium crowd roar crescendo entering final stretch.
+   * Filtered pink-noise stadium crowd roar crescendo entering final stretch.
    */
   playCrowdSwell() {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    const duration = 3.2;
+    const duration = 4.2;
     const sampleRate = ctx.sampleRate;
     const frameCount = Math.max(1, Math.floor(sampleRate * duration));
     const buffer = ctx.createBuffer(1, frameCount, sampleRate);
@@ -167,13 +180,13 @@ export class RaceAudio {
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.setValueAtTime(520, ctx.currentTime);
-    filter.frequency.linearRampToValueAtTime(1100, ctx.currentTime + duration * 0.72);
+    filter.frequency.linearRampToValueAtTime(1150, ctx.currentTime + duration * 0.74);
     filter.Q.setValueAtTime(0.65, ctx.currentTime);
 
     const g = ctx.createGain();
     const now = ctx.currentTime;
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.055, now + duration * 0.70);
+    g.gain.linearRampToValueAtTime(0.068, now + duration * 0.74);
     g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     source.connect(filter);
@@ -181,6 +194,16 @@ export class RaceAudio {
     g.connect(ctx.destination);
     source.start(now);
     source.stop(now + duration + 0.05);
+  }
+
+  /**
+   * Low-brass tension swell + brief crowd surge accent on stretch lead swaps.
+   */
+  playDuelSurge() {
+    if (!this.ensureContext()) return;
+    this.tone(220, 0.0, 0.24, { type: 'triangle', gain: 0.045, endFreq: 246.94 });
+    this.tone(330, 0.0, 0.24, { type: 'triangle', gain: 0.045, endFreq: 369.99 });
+    this.noiseBurst(0.02, 0.42, { gain: 0.042, filterFreq: 960, q: 0.9 });
   }
 
   /**
