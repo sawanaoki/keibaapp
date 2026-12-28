@@ -3,6 +3,7 @@
  */
 
 import {
+  BONUS_REAL_HORSES,
   COAT_COLORS,
   DEFAULT_RULES,
   PRESETS,
@@ -17,13 +18,14 @@ import {
   generateRacingPaper,
   getCoatColor,
   getRaceSnapshot,
+  getRealHorseProfile,
   getRunningStyle,
   getWakuColor,
   sanitizeHorseName,
   sanitizeOdds,
   sanitizePickedWinBoost,
-} from './engine.js';
-import { createDefaultState, loadState, saveState } from './storage.js';
+} from './engine.js?v=6';
+import { createDefaultState, loadState, saveState } from './storage.js?v=6';
 import { RaceAudio } from './audio.js';
 import { RaceRenderer } from './renderer.js';
 
@@ -457,6 +459,9 @@ class OtoshidamaApp {
     if (paper.subhead) {
       this.dom.paperBriefing.appendChild(el('p', 'paper-subhead', paper.subhead));
     }
+    this.dom.paperBriefing.appendChild(
+      el('p', 'paper-legend', '見方：◎大本命 ○対抗 ▲単穴 △注目 ／ 馬をタップして本命を選ぼう')
+    );
 
     const formation = el('div', 'pace-formation');
     formation.setAttribute('aria-label', '展開予想隊列');
@@ -565,12 +570,18 @@ class OtoshidamaApp {
         );
       }
       nameLine.appendChild(el('span', 'horse-name', horse.name));
+      if (isNewspaper && entry?.profile?.title) {
+        nameLine.appendChild(el('span', 'horse-epithet', entry.profile.title));
+      }
       if (isPicked) {
         nameLine.appendChild(el('span', 'pick-star', '★ 本命'));
       }
 
       const metaLine = el('div', 'horse-meta-line');
       metaLine.appendChild(el('span', 'style-pill', style.label));
+      if (entry?.profile?.g1Label) {
+        metaLine.appendChild(el('span', 'g1-pill', entry.profile.g1Label));
+      }
       if (isNewspaper && entry?.condition) {
         metaLine.appendChild(el('span', `cond-pill is-${entry.condition.tone}`, entry.condition.label));
       }
@@ -649,9 +660,9 @@ class OtoshidamaApp {
         });
         label.appendChild(formGrid);
 
-        // Trackman Comment & Course Record
+        // Friendly Comment & Career Record
         const commentLine = el('div', 'paper-comment-line');
-        commentLine.appendChild(el('span', 'paper-comment-text', `談話：${entry.comment}`));
+        commentLine.appendChild(el('span', 'paper-comment-text', `注目：${entry.comment}`));
         commentLine.appendChild(el('span', 'paper-record-tag', `${entry.courseRecord} / 持時計 ${entry.bestTime}`));
         label.appendChild(commentLine);
       }
@@ -1446,17 +1457,31 @@ class OtoshidamaApp {
   addDraftHorse() {
     if (this.draftHorses.length >= 8) return;
     const nextGate = this.draftHorses.length + 1;
-    const coat = COAT_COLORS[(nextGate - 1) % COAT_COLORS.length].id;
-    const styleKeys = Object.keys(RUNNING_STYLES);
-    const style = styleKeys[(nextGate - 1) % styleKeys.length];
-    this.draftHorses.push({
-      id: `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      gate: nextGate,
-      name: `シンシュンホース${nextGate}`,
-      odds: 3.5,
-      style,
-      coat,
-    });
+    const usedNames = new Set(this.draftHorses.map((h) => String(h.name || '').trim()));
+    const bonusName = BONUS_REAL_HORSES.find((n) => !usedNames.has(n));
+    const bonusProfile = bonusName ? getRealHorseProfile(bonusName) : null;
+    if (bonusName && bonusProfile) {
+      this.draftHorses.push({
+        id: `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        gate: nextGate,
+        name: bonusName,
+        odds: bonusProfile.defaultOdds,
+        style: bonusProfile.style,
+        coat: bonusProfile.coat,
+      });
+    } else {
+      const coat = COAT_COLORS[(nextGate - 1) % COAT_COLORS.length].id;
+      const styleKeys = Object.keys(RUNNING_STYLES);
+      const style = styleKeys[(nextGate - 1) % styleKeys.length];
+      this.draftHorses.push({
+        id: `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        gate: nextGate,
+        name: `シンシュンホース${nextGate}`,
+        odds: 3.5,
+        style,
+        coat,
+      });
+    }
     this.renderEditorRows();
     this.renderEvSummary();
   }

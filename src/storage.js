@@ -11,17 +11,39 @@ import {
   sanitizeHorseName,
   sanitizeOdds,
   sanitizePickedWinBoost,
-} from './engine.js';
+} from './engine.js?v=6';
 
 export const STORAGE_KEY = 'otoshidama_derby_v1';
+export const STORAGE_VERSION = 6;
 
 const VALID_STYLES = new Set(Object.keys(RUNNING_STYLES));
 const VALID_COATS = new Set(COAT_COLORS.map((c) => c.id));
 const VALID_ROUNDING = new Set(['ceil100', 'round100', 'exact']);
 
+const LEGACY_FICTIONAL_NAMES = new Set([
+  'カガミモチオー',
+  'オトシダマインパクト',
+  'ハツユメスペシャル',
+  'フクブクロウ',
+  'コタツデミカン',
+  'オオアナポチブクロ',
+  'マツタケロイヤル',
+  'タカラブネエース',
+  'エマフクキタル',
+  'ハネツキクイーン',
+  'オセチオールスター',
+  'シシマイダッシュ',
+  'タコアゲスカイ',
+  'ユメノゴセンエン',
+  'ニンジンダイスキ',
+  'ポンポンシロウマ',
+  'ミカンコロコロ',
+  'オモチビョーン',
+]);
+
 export function createDefaultState() {
   return {
-    version: 5,
+    version: STORAGE_VERSION,
     horses: clonePresetHorses('newyear'),
     rules: { ...DEFAULT_RULES },
     soundEnabled: true,
@@ -113,50 +135,78 @@ const LEGACY_ODDS_MAP = {
   'k-4': { old: 6.8, next: 5.0 },
 };
 
-export function loadState() {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createDefaultState();
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return createDefaultState();
-    const prevVersion = Number(parsed.version) || 1;
-    const horses = sanitizeHorses(parsed.horses);
-    const rules = sanitizeRules(parsed.rules);
-    let migrated = false;
-    if (prevVersion < 3 && (rules.maxPayout === 0 || rules.maxPayout > 5000)) {
-      rules.maxPayout = 5000;
-      migrated = true;
-    }
-    if (prevVersion < 3) {
-      for (const h of horses) {
-        const entry = LEGACY_ODDS_MAP[h.id];
-        if (entry && Math.abs(h.odds - entry.old) < 1e-6) {
-          h.odds = entry.next;
-          migrated = true;
-        }
+/**
+ * Pure migration helper from legacy saved payloads up to STORAGE_VERSION (6).
+ * Preserves user-customized rosters when any horse name is not a legacy fictional default.
+ */
+export function migrateSavedState(parsed) {
+  if (!parsed || typeof parsed !== 'object') {
+    return { state: createDefaultState(), migrated: false };
+  }
+  const prevVersion = Number(parsed.version) || 1;
+  let horses = sanitizeHorses(parsed.horses);
+  const rules = sanitizeRules(parsed.rules);
+  let migrated = false;
+
+  if (prevVersion < 3 && (rules.maxPayout === 0 || rules.maxPayout > 5000)) {
+    rules.maxPayout = 5000;
+    migrated = true;
+  }
+  if (prevVersion < 3) {
+    for (const h of horses) {
+      const entry = LEGACY_ODDS_MAP[h.id];
+      if (entry && Math.abs(h.odds - entry.old) < 1e-6) {
+        h.odds = entry.next;
+        migrated = true;
       }
     }
-    if (prevVersion < 4) {
-      rules.defaultBet = 1000;
-      rules.lockBet = true;
-      migrated = true;
+  }
+  if (prevVersion < 4) {
+    rules.defaultBet = 1000;
+    rules.lockBet = true;
+    migrated = true;
+  }
+  if (prevVersion < 5) {
+    rules.pickedWinBoost = DEFAULT_RULES.pickedWinBoost;
+    migrated = true;
+  }
+  if (prevVersion < 6) {
+    const allLegacyNames = horses.length > 0 && horses.every((h) => LEGACY_FICTIONAL_NAMES.has(h.name));
+    if (allLegacyNames) {
+      if (horses.length === 8 && horses.every((h) => h.id.startsWith('u-'))) {
+        horses = clonePresetHorses('upset');
+      } else if (horses.length === 4 && horses.every((h) => h.id.startsWith('k-'))) {
+        horses = clonePresetHorses('kids');
+      } else {
+        horses = clonePresetHorses('newyear');
+      }
     }
-    if (prevVersion < 5) {
-      rules.pickedWinBoost = DEFAULT_RULES.pickedWinBoost;
-      migrated = true;
-    }
-    const loaded = {
-      version: 5,
+    migrated = true;
+  }
+
+  return {
+    state: {
+      version: STORAGE_VERSION,
       horses,
       rules,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
       history: sanitizeHistory(parsed.history),
       roundNumber: Math.max(1, Math.round(Number(parsed.roundNumber) || 1)),
-    };
-    if (migrated || prevVersion < 5) {
-      saveState(loaded);
+    },
+    migrated: migrated || prevVersion < STORAGE_VERSION,
+  };
+}
+
+export function loadState() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createDefaultState();
+    const parsed = JSON.parse(raw);
+    const { state, migrated } = migrateSavedState(parsed);
+    if (migrated) {
+      saveState(state);
     }
-    return loaded;
+    return state;
   } catch {
     return createDefaultState();
   }
@@ -165,7 +215,7 @@ export function loadState() {
 export function saveState(state) {
   try {
     const payload = {
-      version: 5,
+      version: STORAGE_VERSION,
       horses: sanitizeHorses(state.horses),
       rules: sanitizeRules(state.rules),
       soundEnabled: Boolean(state.soundEnabled),

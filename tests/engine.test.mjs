@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_RULES,
   PRESETS,
+  REAL_HORSE_PROFILES,
   computeWinProbabilities,
   computePopularityRanks,
   calculatePayout,
@@ -12,11 +13,13 @@ import {
   sanitizePickedWinBoost,
   generateRaceSimulation,
   generateRacingPaper,
+  getRealHorseProfile,
   evaluateHorseProgress,
   formatMargin,
   formatRaceTime,
   getRaceSnapshot,
 } from '../src/engine.js';
+import { STORAGE_VERSION, migrateSavedState } from '../src/storage.js';
 
 // Deterministic Mulberry32 PRNG for reproducible tests
 function createRng(seed) {
@@ -429,4 +432,97 @@ test('generateRacingPaper is deterministic, assigns valid marks/paces, and integ
   assert.equal(liveEntry.pastRaces[0].timeLabel, '1:32.8');
   assert.match(liveEntry.comment, /第1R/);
 });
+
+test('real JRA horse profiles align with preset odds, racing paper, custom fallback, and v5->v6 migration', () => {
+  // Every horse in all 3 presets exists in REAL_HORSE_PROFILES with monotonic rating vs odds
+  for (const preset of PRESETS) {
+    let prevRating = Infinity;
+    let prevOdds = -Infinity;
+    for (const h of preset.horses) {
+      const profile = getRealHorseProfile(h.name);
+      assert.ok(profile, `Missing profile for ${preset.id}/${h.name}`);
+      assert.ok(profile.g1Label && profile.title && profile.careerRecord);
+      assert.equal(profile.pastRaces.length, 3);
+      assert.ok(profile.rating <= prevRating, `${preset.id}: rating order violated at ${h.name}`);
+      assert.ok(h.odds > prevOdds, `${preset.id}: odds order violated at ${h.name}`);
+      prevRating = profile.rating;
+      prevOdds = h.odds;
+    }
+  }
+  assert.ok(Object.keys(REAL_HORSE_PROFILES).length >= 20);
+
+  // Real horses surface authentic G1 history and profile metadata; custom names fall back cleanly
+  const mix = [
+    PRESETS[0].horses[0], // イクイノックス
+    { id: 'custom-1', gate: 2, name: 'タロウ号', odds: 3.5, style: 'sashi', coat: 'bay' },
+  ];
+  const paper = generateRacingPaper(mix, { roundNumber: 1 });
+  const eq = paper.entryById.get('h-1');
+  assert.equal(eq.profile.g1Label, 'G1 6勝');
+  assert.equal(eq.pastRaces[0].raceName, 'ジャパンC');
+  assert.equal(eq.courseRecord, '通算 [8-2-0-0]');
+  assert.ok(!eq.training.note.includes('美浦南W') && !eq.training.note.includes('栗東CW'));
+  const custom = paper.entryById.get('custom-1');
+  assert.equal(custom.profile, null);
+  assert.equal(custom.pastRaces.length, 3);
+  assert.match(custom.courseRecord, /^芝1600 \[/);
+
+  // v5 -> v6 migration upgrades legacy fictional presets while keeping custom rosters intact
+  assert.equal(STORAGE_VERSION, 6);
+  const legacyNewyear = migrateSavedState({
+    version: 5,
+    horses: [
+      { id: 'h-1', gate: 1, name: 'カガミモチオー', odds: 1.5, style: 'senko', coat: 'white' },
+      { id: 'h-2', gate: 2, name: 'オトシダマインパクト', odds: 2.0, style: 'sashi', coat: 'darkBay' },
+    ],
+    rules: { ...DEFAULT_RULES },
+  });
+  assert.equal(legacyNewyear.migrated, true);
+  assert.equal(legacyNewyear.state.version, 6);
+  assert.equal(legacyNewyear.state.horses[0].name, 'イクイノックス');
+  assert.equal(legacyNewyear.state.horses.length, 6);
+
+  const legacyUpset = migrateSavedState({
+    version: 5,
+    horses: ['マツタケロイヤル', 'タカラブネエース', 'エマフクキタル', 'ハネツキクイーン', 'オセチオールスター', 'シシマイダッシュ', 'タコアゲスカイ', 'ユメノゴセンエン'].map((name, i) => ({
+      id: `u-${i + 1}`,
+      gate: i + 1,
+      name,
+      odds: 2.0,
+      style: 'senko',
+      coat: 'bay',
+    })),
+    rules: { ...DEFAULT_RULES },
+  });
+  assert.equal(legacyUpset.state.horses.length, 8);
+  assert.equal(legacyUpset.state.horses[7].name, 'トウカイテイオー');
+
+  const legacyKids = migrateSavedState({
+    version: 5,
+    horses: ['ニンジンダイスキ', 'ポンポンシロウマ', 'ミカンコロコロ', 'オモチビョーン'].map((name, i) => ({
+      id: `k-${i + 1}`,
+      gate: i + 1,
+      name,
+      odds: 2.0,
+      style: 'senko',
+      coat: 'bay',
+    })),
+    rules: { ...DEFAULT_RULES },
+  });
+  assert.equal(legacyKids.state.horses.length, 4);
+  assert.equal(legacyKids.state.horses[0].name, 'グランアレグリア');
+
+  const customRoster = migrateSavedState({
+    version: 5,
+    horses: [
+      { id: 'h-1', gate: 1, name: 'カガミモチオー', odds: 1.5, style: 'senko', coat: 'white' },
+      { id: 'h-2', gate: 2, name: 'パパノウマ', odds: 2.5, style: 'sashi', coat: 'bay' },
+    ],
+    rules: { ...DEFAULT_RULES },
+  });
+  assert.equal(customRoster.state.version, 6);
+  assert.equal(customRoster.state.horses[1].name, 'パパノウマ');
+  assert.equal(customRoster.state.horses.length, 2);
+});
+
 

@@ -79,47 +79,459 @@ export function getRunningStyle(styleId) {
   return RUNNING_STYLES[styleId] || RUNNING_STYLES.senko;
 }
 
+/**
+ * Authentic profiles for famous Japanese (JRA) racehorses.
+ * Ratings, running styles, coats, career records, and past G1/重賞 runs are curated
+ * so fans recognize each champion while keeping explanations fun and approachable.
+ */
+export const REAL_HORSE_PROFILES = {
+  イクイノックス: {
+    coat: 'black',
+    style: 'senko',
+    defaultOdds: 1.5,
+    rating: 99,
+    g1Label: 'G1 6勝',
+    title: '世界ランク1位の王者',
+    careerRecord: '通算 [8-2-0-0]',
+    bestTime: '1:32.3',
+    earlyBias: 0.03,
+    kickBias: 0.06,
+    pastRaces: [
+      { raceName: 'ジャパンC', rank: 1, timeLabel: '2:21.8', marginLabel: '勝', last3F: 33.5 },
+      { raceName: '天皇賞・秋', rank: 1, timeLabel: '1:55.2', marginLabel: '勝', last3F: 34.2 },
+      { raceName: '宝塚記念', rank: 1, timeLabel: '2:11.2', marginLabel: '勝', last3F: 34.8 },
+    ],
+    comment: '世界の頂点に立った最強クラス。どんな展開でも強い。',
+    stretchCall: '世界の王者イクイノックス、堂々の抜け出しだ！',
+  },
+  ディープインパクト: {
+    coat: 'bay',
+    style: 'oikomi',
+    defaultOdds: 1.9,
+    rating: 98,
+    g1Label: 'G1 7勝',
+    title: '無敗の三冠馬',
+    careerRecord: '通算 [12-1-0-0]',
+    bestTime: '1:32.4',
+    earlyBias: -0.04,
+    kickBias: 0.11,
+    pastRaces: [
+      { raceName: '有馬記念', rank: 1, timeLabel: '2:31.9', marginLabel: '勝', last3F: 33.8 },
+      { raceName: 'ジャパンC', rank: 1, timeLabel: '2:25.1', marginLabel: '勝', last3F: 33.5 },
+      { raceName: '宝塚記念', rank: 1, timeLabel: '2:13.0', marginLabel: '勝', last3F: 34.9 },
+    ],
+    comment: '飛ぶような末脚が武器！最後の直線で一気に差し切る。',
+    stretchCall: '飛ぶような末脚！ディープインパクトが外から襲いかかる！',
+  },
+  アーモンドアイ: {
+    coat: 'bay',
+    style: 'sashi',
+    defaultOdds: 2.3,
+    rating: 97,
+    g1Label: 'G1 9勝',
+    title: '芝G1最多9勝の女王',
+    careerRecord: '通算 [11-2-1-1]',
+    bestTime: '1:30.6',
+    earlyBias: 0.01,
+    kickBias: 0.08,
+    pastRaces: [
+      { raceName: 'ジャパンC', rank: 1, timeLabel: '2:23.0', marginLabel: '勝', last3F: 34.7 },
+      { raceName: '天皇賞・秋', rank: 1, timeLabel: '1:57.8', marginLabel: '勝', last3F: 33.1 },
+      { raceName: 'ヴィクトリアM', rank: 1, timeLabel: '1:30.6', marginLabel: '勝', last3F: 32.9 },
+    ],
+    comment: 'マイルの超高速決着も得意！安定感とキレ味は歴代屈指。',
+    stretchCall: '9冠の女王アーモンドアイ、鋭く脚を伸ばしてきた！',
+  },
+  サイレンススズカ: {
+    coat: 'chestnut',
+    style: 'nige',
+    defaultOdds: 3.1,
+    rating: 92,
+    g1Label: '重賞6連勝',
+    title: '異次元の逃げ馬',
+    careerRecord: '通算 [9-1-0-5]',
+    bestTime: '1:32.7',
+    earlyBias: 0.09,
+    kickBias: 0.01,
+    pastRaces: [
+      { raceName: '毎日王冠', rank: 1, timeLabel: '1:44.9', marginLabel: '勝', last3F: 35.1 },
+      { raceName: '宝塚記念', rank: 1, timeLabel: '2:11.9', marginLabel: '勝', last3F: 36.1 },
+      { raceName: '金鯱賞', rank: 1, timeLabel: '1:57.8', marginLabel: '勝', last3F: 35.3 },
+    ],
+    comment: '先頭を走るスピードが圧巻！気分良く逃げれば止まらない。',
+    stretchCall: '異次元の逃亡者サイレンススズカ、まだまだ先頭で粘る！',
+  },
+  ゴールドシップ: {
+    coat: 'gray',
+    style: 'oikomi',
+    defaultOdds: 4.0,
+    rating: 91,
+    g1Label: 'G1 6勝',
+    title: '破天荒な芦毛',
+    careerRecord: '通算 [13-3-2-10]',
+    bestTime: '1:33.1',
+    earlyBias: -0.05,
+    kickBias: 0.09,
+    pastRaces: [
+      { raceName: '天皇賞・春', rank: 1, timeLabel: '3:14.7', marginLabel: '勝', last3F: 35.3 },
+      { raceName: '宝塚記念', rank: 1, timeLabel: '2:13.9', marginLabel: '勝', last3F: 35.2 },
+      { raceName: '有馬記念', rank: 3, timeLabel: '2:35.4', marginLabel: '3/4馬身', last3F: 34.4 },
+    ],
+    comment: '気分が乗れば大爆走！後ろから豪快にまくってくる人気者。',
+    stretchCall: '大外からゴールドシップが豪快にまくってくる！！',
+  },
+  ソダシ: {
+    coat: 'white',
+    style: 'senko',
+    defaultOdds: 5.0,
+    rating: 88,
+    g1Label: 'G1 3勝',
+    title: '白毛のアイドル',
+    careerRecord: '通算 [7-2-2-5]',
+    bestTime: '1:31.1',
+    earlyBias: 0.04,
+    kickBias: 0.03,
+    pastRaces: [
+      { raceName: 'ヴィクトリアM', rank: 1, timeLabel: '1:32.2', marginLabel: '勝', last3F: 33.4 },
+      { raceName: '桜花賞', rank: 1, timeLabel: '1:31.1', marginLabel: '勝', last3F: 33.8 },
+      { raceName: 'マイルCS', rank: 3, timeLabel: '1:32.7', marginLabel: '1/2馬身', last3F: 34.1 },
+    ],
+    comment: 'マイル戦でとても強い白毛のスター！前目からしぶとく粘る。',
+    stretchCall: '真っ白な馬体ソダシが力強く押し切りを狙う！',
+  },
+  オルフェーヴル: {
+    coat: 'chestnut',
+    style: 'sashi',
+    defaultOdds: 2.6,
+    rating: 96,
+    g1Label: 'G1 6勝',
+    title: '黄金の三冠馬',
+    careerRecord: '通算 [12-6-1-2]',
+    bestTime: '1:32.6',
+    earlyBias: -0.02,
+    kickBias: 0.09,
+    pastRaces: [
+      { raceName: '有馬記念', rank: 1, timeLabel: '2:32.3', marginLabel: '勝', last3F: 36.2 },
+      { raceName: '凱旋門賞', rank: 2, timeLabel: '2:32.9', marginLabel: '5馬身', last3F: 35.1 },
+      { raceName: '宝塚記念', rank: 1, timeLabel: '2:10.9', marginLabel: '勝', last3F: 35.4 },
+    ],
+    comment: '力強さナンバーワン級の暴れん坊！スイッチが入れば圧勝も。',
+    stretchCall: '黄金の三冠馬オルフェーヴル、怒涛の伸び脚だ！',
+  },
+  キタサンブラック: {
+    coat: 'bay',
+    style: 'nige',
+    defaultOdds: 3.1,
+    rating: 95,
+    g1Label: 'G1 7勝',
+    title: 'お祭り男の鉄人',
+    careerRecord: '通算 [12-2-4-2]',
+    bestTime: '1:32.8',
+    earlyBias: 0.06,
+    kickBias: 0.03,
+    pastRaces: [
+      { raceName: '有馬記念', rank: 1, timeLabel: '2:33.6', marginLabel: '勝', last3F: 35.2 },
+      { raceName: '天皇賞・秋', rank: 1, timeLabel: '2:08.3', marginLabel: '勝', last3F: 38.5 },
+      { raceName: '天皇賞・春', rank: 1, timeLabel: '3:12.5', marginLabel: '勝', last3F: 35.4 },
+    ],
+    comment: 'いつも先頭付近で頑張るタフな名馬！最後までバテない。',
+    stretchCall: 'お祭り男キタサンブラック、渾身の逃げ粘りだ！',
+  },
+  ドウデュース: {
+    coat: 'bay',
+    style: 'oikomi',
+    defaultOdds: 3.6,
+    rating: 93,
+    g1Label: 'G1 5勝',
+    title: '豪脚のダービー馬',
+    careerRecord: '通算 [8-1-1-6]',
+    bestTime: '1:32.8',
+    earlyBias: -0.03,
+    kickBias: 0.09,
+    pastRaces: [
+      { raceName: 'ジャパンC', rank: 1, timeLabel: '2:25.5', marginLabel: '勝', last3F: 32.7 },
+      { raceName: '天皇賞・秋', rank: 1, timeLabel: '1:57.3', marginLabel: '勝', last3F: 32.5 },
+      { raceName: '有馬記念', rank: 1, timeLabel: '2:30.9', marginLabel: '勝', last3F: 34.3 },
+    ],
+    comment: '直線の鬼脚は必見！大舞台で勝負強さを発揮するヒーロー。',
+    stretchCall: '出たっ、ドウデュースの鬼脚！外から一閃だ！',
+  },
+  オグリキャップ: {
+    coat: 'gray',
+    style: 'sashi',
+    defaultOdds: 4.3,
+    rating: 92,
+    g1Label: 'G1 4勝',
+    title: '芦毛の怪物',
+    careerRecord: '通算 [22-6-1-3]',
+    bestTime: '1:32.4',
+    earlyBias: 0.0,
+    kickBias: 0.07,
+    pastRaces: [
+      { raceName: '有馬記念', rank: 1, timeLabel: '2:34.2', marginLabel: '勝', last3F: 35.2 },
+      { raceName: '安田記念', rank: 1, timeLabel: '1:32.4', marginLabel: '勝', last3F: 34.6 },
+      { raceName: 'マイルCS', rank: 1, timeLabel: '1:34.6', marginLabel: '勝', last3F: 34.8 },
+    ],
+    comment: '接戦にめっぽう強い伝説のアイドル！最後まで諦めない根性。',
+    stretchCall: '芦毛の怪物オグリキャップ、気迫の叩き合いだ！',
+  },
+  トウカイテイオー: {
+    coat: 'bay',
+    style: 'senko',
+    defaultOdds: 5.0,
+    rating: 90,
+    g1Label: 'G1 4勝',
+    title: '奇跡の貴公子',
+    careerRecord: '通算 [9-0-0-3]',
+    bestTime: '1:32.9',
+    earlyBias: 0.02,
+    kickBias: 0.06,
+    pastRaces: [
+      { raceName: '有馬記念', rank: 1, timeLabel: '2:30.9', marginLabel: '勝', last3F: 35.2 },
+      { raceName: 'ジャパンC', rank: 1, timeLabel: '2:24.6', marginLabel: '勝', last3F: 36.7 },
+      { raceName: '日本ダービー', rank: 1, timeLabel: '2:25.9', marginLabel: '勝', last3F: 36.1 },
+    ],
+    comment: '軽やかな跳ねる走りが魅力！逆境をはね返す奇跡のスター。',
+    stretchCall: 'トウカイテイオーが軽やかに先団を捉えにかかる！',
+  },
+  グランアレグリア: {
+    coat: 'bay',
+    style: 'sashi',
+    defaultOdds: 1.5,
+    rating: 95,
+    g1Label: 'G1 6勝',
+    title: '最強マイラー女王',
+    careerRecord: '通算 [9-2-1-3]',
+    bestTime: '1:31.0',
+    earlyBias: -0.01,
+    kickBias: 0.1,
+    pastRaces: [
+      { raceName: 'マイルCS', rank: 1, timeLabel: '1:32.6', marginLabel: '勝', last3F: 32.7 },
+      { raceName: 'ヴィクトリアM', rank: 1, timeLabel: '1:31.0', marginLabel: '勝', last3F: 32.6 },
+      { raceName: '安田記念', rank: 1, timeLabel: '1:31.6', marginLabel: '勝', last3F: 33.7 },
+    ],
+    comment: '1600mの達人！一瞬でライバルを置き去りにする加速が自慢。',
+    stretchCall: 'グランアレグリア、電撃の末脚で一気に加速する！',
+  },
+  シンボリルドルフ: {
+    coat: 'bay',
+    style: 'senko',
+    defaultOdds: 1.8,
+    rating: 97,
+    g1Label: 'G1 7勝',
+    title: '無敗の七冠皇帝',
+    careerRecord: '通算 [13-1-1-1]',
+    bestTime: '1:32.8',
+    earlyBias: 0.02,
+    kickBias: 0.07,
+    pastRaces: [
+      { raceName: '有馬記念', rank: 1, timeLabel: '2:33.1', marginLabel: '勝', last3F: 35.8 },
+      { raceName: 'ジャパンC', rank: 1, timeLabel: '2:28.8', marginLabel: '勝', last3F: 34.8 },
+      { raceName: '天皇賞・春', rank: 1, timeLabel: '3:20.4', marginLabel: '勝', last3F: 35.6 },
+    ],
+    comment: '歴代屈指の勝負強さ！王者の走りで堂々と押し切る。',
+    stretchCall: '七冠の皇帝シンボリルドルフ、貫禄の伸び脚！',
+  },
+  ナリタブライアン: {
+    coat: 'darkBay',
+    style: 'sashi',
+    defaultOdds: 2.4,
+    rating: 95,
+    g1Label: 'G1 5勝',
+    title: 'シャドーロールの三冠馬',
+    careerRecord: '通算 [12-3-1-5]',
+    bestTime: '1:33.0',
+    earlyBias: -0.01,
+    kickBias: 0.09,
+    pastRaces: [
+      { raceName: '有馬記念', rank: 1, timeLabel: '2:32.2', marginLabel: '勝', last3F: 35.1 },
+      { raceName: '菊花賞', rank: 1, timeLabel: '3:04.6', marginLabel: '勝', last3F: 34.6 },
+      { raceName: '日本ダービー', rank: 1, timeLabel: '2:25.7', marginLabel: '勝', last3F: 36.2 },
+    ],
+    comment: '圧倒的なパワーで突き放す迫力満点の三冠馬。',
+    stretchCall: 'シャドーロールの怪物ナリタブライアンが伸びてくる！',
+  },
+  タイキシャトル: {
+    coat: 'chestnut',
+    style: 'senko',
+    defaultOdds: 2.2,
+    rating: 94,
+    g1Label: 'G1 5勝',
+    title: '伝説のマイル王',
+    careerRecord: '通算 [11-1-1-0]',
+    bestTime: '1:32.6',
+    earlyBias: 0.05,
+    kickBias: 0.05,
+    pastRaces: [
+      { raceName: 'マイルCS', rank: 1, timeLabel: '1:33.3', marginLabel: '勝', last3F: 35.2 },
+      { raceName: 'ジャックルマロワ', rank: 1, timeLabel: '1:37.4', marginLabel: '勝', last3F: 34.0 },
+      { raceName: '安田記念', rank: 1, timeLabel: '1:37.5', marginLabel: '勝', last3F: 36.8 },
+    ],
+    comment: 'スピードと安定感が段違い！海外でも勝ったマイルの名手。',
+    stretchCall: 'タイキシャトル、王道のスピードで先頭をうかがう！',
+  },
+  ウオッカ: {
+    coat: 'bay',
+    style: 'sashi',
+    defaultOdds: 2.7,
+    rating: 94,
+    g1Label: 'G1 7勝',
+    title: 'ダービー制覇の名牝',
+    careerRecord: '通算 [10-5-3-8]',
+    bestTime: '1:32.4',
+    earlyBias: -0.02,
+    kickBias: 0.09,
+    pastRaces: [
+      { raceName: 'ジャパンC', rank: 1, timeLabel: '2:22.4', marginLabel: '勝', last3F: 34.8 },
+      { raceName: '安田記念', rank: 1, timeLabel: '1:33.5', marginLabel: '勝', last3F: 33.8 },
+      { raceName: 'ヴィクトリアM', rank: 1, timeLabel: '1:32.4', marginLabel: '勝', last3F: 33.4 },
+    ],
+    comment: '東京の長い直線で無双！男馬に負けず劣らずの豪快さ。',
+    stretchCall: 'ダービー馬ウオッカ、東京の直線で爆発する！！',
+  },
+  モーリス: {
+    coat: 'bay',
+    style: 'senko',
+    defaultOdds: 2.6,
+    rating: 94,
+    g1Label: 'G1 6勝',
+    title: 'アジアのマイル王',
+    careerRecord: '通算 [11-2-0-5]',
+    bestTime: '1:32.0',
+    earlyBias: 0.03,
+    kickBias: 0.06,
+    pastRaces: [
+      { raceName: '香港C', rank: 1, timeLabel: '2:00.9', marginLabel: '勝', last3F: 34.5 },
+      { raceName: '天皇賞・秋', rank: 1, timeLabel: '1:59.3', marginLabel: '勝', last3F: 33.8 },
+      { raceName: 'マイルCS', rank: 1, timeLabel: '1:32.8', marginLabel: '勝', last3F: 33.1 },
+    ],
+    comment: 'パワーとスピードを兼ね備えたマイル〜中距離の王者。',
+    stretchCall: 'モーリスが力強く抜け出しを図る！',
+  },
+  コントレイル: {
+    coat: 'black',
+    style: 'sashi',
+    defaultOdds: 2.5,
+    rating: 94,
+    g1Label: 'G1 5勝',
+    title: '無敗の三冠馬',
+    careerRecord: '通算 [8-2-1-0]',
+    bestTime: '1:32.8',
+    earlyBias: 0.0,
+    kickBias: 0.08,
+    pastRaces: [
+      { raceName: 'ジャパンC', rank: 1, timeLabel: '2:24.7', marginLabel: '勝', last3F: 33.7 },
+      { raceName: '天皇賞・秋', rank: 2, timeLabel: '1:58.1', marginLabel: '1馬身', last3F: 33.0 },
+      { raceName: '菊花賞', rank: 1, timeLabel: '3:05.5', marginLabel: '勝', last3F: 34.7 },
+    ],
+    comment: 'どんな相手でも崩れない優等生！美しいフォームで加速。',
+    stretchCall: '無敗の三冠馬コントレイル、綺麗なフォームで伸びる！',
+  },
+  ダイワスカーレット: {
+    coat: 'chestnut',
+    style: 'nige',
+    defaultOdds: 2.9,
+    rating: 93,
+    g1Label: 'G1 4勝',
+    title: '連対率100%の女王',
+    careerRecord: '通算 [8-4-0-0]',
+    bestTime: '1:32.6',
+    earlyBias: 0.07,
+    kickBias: 0.03,
+    pastRaces: [
+      { raceName: '有馬記念', rank: 1, timeLabel: '2:31.5', marginLabel: '勝', last3F: 36.1 },
+      { raceName: '天皇賞・秋', rank: 2, timeLabel: '1:57.2', marginLabel: 'ハナ', last3F: 34.5 },
+      { raceName: 'エリザベス女王杯', rank: 1, timeLabel: '2:11.9', marginLabel: '勝', last3F: 34.2 },
+    ],
+    comment: '12戦すべて2着以内のすごい安定感！負けん気の強さはピカイチ。',
+    stretchCall: 'ダイワスカーレット、絶対に譲らない勝負根性！',
+  },
+  リバティアイランド: {
+    coat: 'bay',
+    style: 'sashi',
+    defaultOdds: 2.8,
+    rating: 93,
+    g1Label: 'G1 4勝',
+    title: '牝馬三冠のお嬢さん',
+    careerRecord: '通算 [5-2-1-2]',
+    bestTime: '1:32.1',
+    earlyBias: -0.01,
+    kickBias: 0.09,
+    pastRaces: [
+      { raceName: '秋華賞', rank: 1, timeLabel: '2:01.1', marginLabel: '勝', last3F: 33.6 },
+      { raceName: 'オークス', rank: 1, timeLabel: '2:23.1', marginLabel: '勝', last3F: 34.0 },
+      { raceName: '桜花賞', rank: 1, timeLabel: '1:32.1', marginLabel: '勝', last3F: 32.9 },
+    ],
+    comment: '桜花賞での豪快な追い込みが鮮烈！華のある三冠女王。',
+    stretchCall: 'お嬢さんリバティアイランド、弾ける末脚を見せる！',
+  },
+};
+
+export const BONUS_REAL_HORSES = [
+  'シンボリルドルフ',
+  'ナリタブライアン',
+  'タイキシャトル',
+  'ウオッカ',
+  'モーリス',
+  'コントレイル',
+  'ダイワスカーレット',
+  'リバティアイランド',
+  'オルフェーヴル',
+  'キタサンブラック',
+  'ドウデュース',
+  'オグリキャップ',
+  'トウカイテイオー',
+  'グランアレグリア',
+];
+
+export function getRealHorseProfile(name) {
+  const key = String(name ?? '').trim();
+  return key && Object.prototype.hasOwnProperty.call(REAL_HORSE_PROFILES, key)
+    ? REAL_HORSE_PROFILES[key]
+    : null;
+}
+
 export const PRESETS = [
   {
     id: 'newyear',
-    label: 'お正月ダービー（6頭・バランス）',
-    shortLabel: 'お正月 6頭',
-    description: '本命から大穴までバランス良く楽しめる定番レース',
+    label: '歴代名馬ドリーム（6頭・バランス）',
+    shortLabel: '歴代名馬 6頭',
+    description: '実在のG1名馬が大集合！実力に沿ったオッズで楽しめる定番レース',
     horses: [
-      { id: 'h-1', gate: 1, name: 'カガミモチオー', odds: 1.5, style: 'senko', coat: 'white' },
-      { id: 'h-2', gate: 2, name: 'オトシダマインパクト', odds: 2.0, style: 'sashi', coat: 'darkBay' },
-      { id: 'h-3', gate: 3, name: 'ハツユメスペシャル', odds: 2.5, style: 'nige', coat: 'chestnut' },
-      { id: 'h-4', gate: 4, name: 'フクブクロウ', odds: 3.2, style: 'senko', coat: 'bay' },
-      { id: 'h-5', gate: 5, name: 'コタツデミカン', odds: 4.0, style: 'oikomi', coat: 'gray' },
-      { id: 'h-6', gate: 6, name: 'オオアナポチブクロ', odds: 5.0, style: 'oikomi', coat: 'black' },
+      { id: 'h-1', gate: 1, name: 'イクイノックス', odds: 1.5, style: 'senko', coat: 'black' },
+      { id: 'h-2', gate: 2, name: 'ディープインパクト', odds: 1.9, style: 'oikomi', coat: 'bay' },
+      { id: 'h-3', gate: 3, name: 'アーモンドアイ', odds: 2.3, style: 'sashi', coat: 'bay' },
+      { id: 'h-4', gate: 4, name: 'サイレンススズカ', odds: 3.1, style: 'nige', coat: 'chestnut' },
+      { id: 'h-5', gate: 5, name: 'ゴールドシップ', odds: 4.0, style: 'oikomi', coat: 'gray' },
+      { id: 'h-6', gate: 6, name: 'ソダシ', odds: 5.0, style: 'senko', coat: 'white' },
     ],
   },
   {
     id: 'upset',
-    label: '大波乱・8頭ダービー（最大5,000円）',
-    shortLabel: '大波乱 8頭',
-    description: 'フルゲート8頭立て！1.5〜5.0倍で狙う最大5,000円',
+    label: '世紀の大一番・オールスター（8頭）',
+    shortLabel: 'オールスター 8頭',
+    description: 'フルゲート8頭立ての夢の頂上決戦！1.5〜5.0倍で最大5,000円',
     horses: [
-      { id: 'u-1', gate: 1, name: 'マツタケロイヤル', odds: 1.5, style: 'senko', coat: 'bay' },
-      { id: 'u-2', gate: 2, name: 'タカラブネエース', odds: 1.8, style: 'nige', coat: 'white' },
-      { id: 'u-3', gate: 3, name: 'エマフクキタル', odds: 2.2, style: 'sashi', coat: 'chestnut' },
-      { id: 'u-4', gate: 4, name: 'ハネツキクイーン', odds: 2.6, style: 'senko', coat: 'darkBay' },
-      { id: 'u-5', gate: 5, name: 'オセチオールスター', odds: 3.0, style: 'sashi', coat: 'gray' },
-      { id: 'u-6', gate: 6, name: 'シシマイダッシュ', odds: 3.6, style: 'nige', coat: 'bay' },
-      { id: 'u-7', gate: 7, name: 'タコアゲスカイ', odds: 4.3, style: 'oikomi', coat: 'black' },
-      { id: 'u-8', gate: 8, name: 'ユメノゴセンエン', odds: 5.0, style: 'oikomi', coat: 'chestnut' },
+      { id: 'u-1', gate: 1, name: 'イクイノックス', odds: 1.5, style: 'senko', coat: 'black' },
+      { id: 'u-2', gate: 2, name: 'ディープインパクト', odds: 1.8, style: 'oikomi', coat: 'bay' },
+      { id: 'u-3', gate: 3, name: 'アーモンドアイ', odds: 2.2, style: 'sashi', coat: 'bay' },
+      { id: 'u-4', gate: 4, name: 'オルフェーヴル', odds: 2.6, style: 'sashi', coat: 'chestnut' },
+      { id: 'u-5', gate: 5, name: 'キタサンブラック', odds: 3.1, style: 'nige', coat: 'bay' },
+      { id: 'u-6', gate: 6, name: 'ドウデュース', odds: 3.6, style: 'oikomi', coat: 'bay' },
+      { id: 'u-7', gate: 7, name: 'オグリキャップ', odds: 4.3, style: 'sashi', coat: 'gray' },
+      { id: 'u-8', gate: 8, name: 'トウカイテイオー', odds: 5.0, style: 'senko', coat: 'bay' },
     ],
   },
   {
     id: 'kids',
-    label: 'ちびっこスプリント（4頭・堅実）',
-    shortLabel: 'ちびっこ 4頭',
-    description: '少頭数で当たりやすい！小さなお子さまにもおすすめ',
+    label: 'マイル名馬＆人気者（4頭・かんたん）',
+    shortLabel: 'かんたん 4頭',
+    description: '少頭数で分かりやすい！子どもから大人まで盛り上がる4頭勝負',
     horses: [
-      { id: 'k-1', gate: 1, name: 'ニンジンダイスキ', odds: 1.5, style: 'senko', coat: 'chestnut' },
-      { id: 'k-2', gate: 2, name: 'ポンポンシロウマ', odds: 2.2, style: 'nige', coat: 'white' },
-      { id: 'k-3', gate: 3, name: 'ミカンコロコロ', odds: 3.3, style: 'sashi', coat: 'bay' },
-      { id: 'k-4', gate: 4, name: 'オモチビョーン', odds: 5.0, style: 'oikomi', coat: 'gray' },
+      { id: 'k-1', gate: 1, name: 'グランアレグリア', odds: 1.5, style: 'sashi', coat: 'bay' },
+      { id: 'k-2', gate: 2, name: 'サイレンススズカ', odds: 2.2, style: 'nige', coat: 'chestnut' },
+      { id: 'k-3', gate: 3, name: 'オグリキャップ', odds: 3.3, style: 'sashi', coat: 'gray' },
+      { id: 'k-4', gate: 4, name: 'ソダシ', odds: 5.0, style: 'senko', coat: 'white' },
     ],
   },
 ];
@@ -540,6 +952,9 @@ function applyStretchDuelChoreography(tracksByRank, winnerRealTime, rng) {
  */
 function buildHorseTrack(horse, finalRank, finishTime, prevFinishTime, winnerRealTime, rng) {
   const styleDef = getRunningStyle(horse.style);
+  const profile = getRealHorseProfile(horse.name);
+  const earlyBias = profile ? profile.earlyBias : 0;
+  const kickBias = profile ? profile.kickBias : 0;
   const phase = rng() * Math.PI * 2;
   const freq = (2.0 + rng() * 1.2) * Math.PI;
   const waveAmp = 0.05 + rng() * 0.07;
@@ -557,6 +972,9 @@ function buildHorseTrack(horse, finalRank, finishTime, prevFinishTime, winnerRea
     const wave = waveAmp * Math.sin(Math.PI * u) * Math.sin(freq * u + phase);
     const burst = burstAmp * Math.exp(-Math.pow((u - burstCenter) / 0.14, 2));
     const gateBreak = i <= 14 ? gateBreakDelta * (1 - i / 14) : 0;
+    const traitBias =
+      earlyBias * Math.exp(-Math.pow((u - 0.20) / 0.24, 2)) +
+      kickBias * Math.exp(-Math.pow((u - 0.87) / 0.14, 2));
 
     // Late-straight rivalry choreography for down-to-the-wire battles
     let rivalry = 0;
@@ -569,7 +987,7 @@ function buildHorseTrack(horse, finalRank, finishTime, prevFinishTime, winnerRea
     }
 
     // Clamp velocity strictly positive so no horse ever moves backward
-    velocities[i] = Math.max(0.35, base + wave + burst + gateBreak + rivalry);
+    velocities[i] = Math.max(0.35, base + wave + burst + gateBreak + traitBias + rivalry);
   }
 
   // Integrate using trapezoidal rule & normalize so samples[SAMPLE_STEPS] === 1.0
@@ -758,7 +1176,13 @@ function buildCommentaryEvents(sim, pickedHorseId) {
     },
     {
       time: 10.3,
-      text: `最後の直線400m！${lStretch.name}を先頭に横一線の叩き合い！${pickStretchNote}`.trim(),
+      text: (() => {
+        const stProfile = getRealHorseProfile(lStretch.name);
+        const leadCall = stProfile?.stretchCall
+          ? stProfile.stretchCall
+          : `${lStretch.name}を先頭に横一線の叩き合い！`;
+        return `最後の直線400m！${leadCall}${pickStretchNote ? ` ${pickStretchNote}` : ''}`.trim();
+      })(),
       priority: 'normal',
     },
     {
@@ -1060,24 +1484,24 @@ const CONDITION_TIERS = [
 
 const TRAINING_REPORTS = {
   S: [
-    '美浦南W 終い11.2秒 抜群の伸び',
-    '栗東坂路 51.6秒 軽快な脚さばき',
+    '絶好の仕上がり！キレ抜群',
+    '動きピカピカ！ベストの出来',
   ],
   'A+': [
-    '芝コース 併せ馬先着 気合乗り上々',
-    '栗東CW 3頭併せ先着 仕上がり良好',
+    '元気いっぱい！気合十分',
+    '好調キープ！伸びも鋭い',
   ],
   A: [
-    '美浦坂路 52.8秒 馬なりで好時計',
-    '栗東坂路 終い重点で鋭伸',
+    '順調な仕上がり・力出せる',
+    'リズム良好！安定した動き',
   ],
   'B+': [
-    '美浦南W 軽め調整も反応鋭い',
-    '栗東CW 馬なり併入 動き上向き',
+    '軽め調整も反応バッチリ',
+    '落ち着いた様子・気配上向き',
   ],
   B: [
-    '美浦坂路 53.9秒 まずまずの気配',
-    '芝コース 単走軽め 平行線の出来',
+    'いつも通り・マイペース調整',
+    'まずまずの気配・展開次第',
   ],
 };
 
@@ -1202,6 +1626,7 @@ export function generateRacingPaper(horses, { roundNumber = 1, recentFormById = 
 
   // B. Per-horse deterministic form, condition, training & past 3 races
   const baseEntries = safeHorses.map((horse) => {
+    const profile = getRealHorseProfile(horse.name);
     const seed = hashString(`${safeRound}|${horse.id}|${horse.name}|${horse.odds}|${horse.style}`);
     const rng = createSeededRng(seed);
     const invOdds = 1 / horse.odds;
@@ -1242,11 +1667,25 @@ export function generateRacingPaper(horses, { roundNumber = 1, recentFormById = 
       note: reportPool[Math.floor(rng() * reportPool.length)],
     };
 
-    // Past 3 races (live session runs first, padded with deterministic seeded races)
+    // Past 3 races (live session runs first, padded with authentic real-horse runs or deterministic seeded races)
     const pastRaces = [...liveRuns];
+    const pop = popRanks.get(horse.id) || 1;
+    if (profile && Array.isArray(profile.pastRaces)) {
+      let pIdx = 0;
+      while (pastRaces.length < 3 && pIdx < profile.pastRaces.length) {
+        const pr = profile.pastRaces[pIdx++];
+        pastRaces.push({
+          raceName: pr.raceName,
+          rank: pr.rank,
+          timeLabel: pr.timeLabel,
+          marginLabel: pr.rank === 1 ? '勝' : pr.marginLabel,
+          last3F: pr.last3F,
+          isLive: false,
+        });
+      }
+    }
     const usedTitles = new Set();
     const fieldSize = Math.max(4, safeHorses.length);
-    const pop = popRanks.get(horse.id) || 1;
     while (pastRaces.length < 3) {
       let title = PAST_RACE_TITLES[Math.floor(rng() * PAST_RACE_TITLES.length)];
       let tries = 0;
@@ -1277,15 +1716,24 @@ export function generateRacingPaper(horses, { roundNumber = 1, recentFormById = 
       });
     }
 
-    // Track record & best clock/3F (live runs update bests automatically)
-    const w = pastRaces.filter((r) => r.rank === 1).length + (rng() < invOdds * 0.9 ? 1 : 0);
-    const p = pastRaces.filter((r) => r.rank === 2).length + (rng() < 0.45 ? 1 : 0);
-    const s = pastRaces.filter((r) => r.rank === 3).length + (rng() < 0.4 ? 1 : 0);
-    const o = Math.max(0, 1 + Math.floor(rng() * 3) - (w > 2 ? 1 : 0));
-    const courseRecord = `芝1600 [${w}-${p}-${s}-${o}]`;
-
-    let bestTimeSec = 92.2 + rng() * 1.3;
-    let best3FVal = 32.6 + rng() * 1.8;
+    // Track record & best clock/3F (authentic career stats for known legends; live runs update bests)
+    let courseRecord;
+    let bestTimeSec;
+    let best3FVal;
+    if (profile) {
+      courseRecord = profile.careerRecord;
+      bestTimeSec = parseClockLabel(profile.bestTime);
+      if (!Number.isFinite(bestTimeSec)) bestTimeSec = 92.5;
+      best3FVal = Math.min(...pastRaces.map((r) => r.last3F), 34.0);
+    } else {
+      const w = pastRaces.filter((r) => r.rank === 1).length + (rng() < invOdds * 0.9 ? 1 : 0);
+      const p = pastRaces.filter((r) => r.rank === 2).length + (rng() < 0.45 ? 1 : 0);
+      const s = pastRaces.filter((r) => r.rank === 3).length + (rng() < 0.4 ? 1 : 0);
+      const o = Math.max(0, 1 + Math.floor(rng() * 3) - (w > 2 ? 1 : 0));
+      courseRecord = `芝1600 [${w}-${p}-${s}-${o}]`;
+      bestTimeSec = 92.2 + rng() * 1.3;
+      best3FVal = 32.6 + rng() * 1.8;
+    }
     for (const r of pastRaces) {
       const rt = parseClockLabel(r.timeLabel);
       if (r.isLive && rt < bestTimeSec) bestTimeSec = rt;
@@ -1294,6 +1742,7 @@ export function generateRacingPaper(horses, { roundNumber = 1, recentFormById = 
 
     return {
       horse,
+      profile,
       popularity: pop,
       condition,
       training,
@@ -1324,7 +1773,12 @@ export function generateRacingPaper(horses, { roundNumber = 1, recentFormById = 
     baseEntries.map((e) => ({
       id: e.horse.id,
       gate: e.horse.gate,
-      score: (1 / e.horse.odds) * 3.2 + e.condition.score * 0.22 + e.training.score * 0.18 + e.liveWinBonus,
+      score:
+        (1 / e.horse.odds) * 3.2 +
+        (e.profile ? (e.profile.rating - 90) * 0.04 : 0) +
+        e.condition.score * 0.22 +
+        e.training.score * 0.18 +
+        e.liveWinBonus,
     })),
     safeHorses.length
   );
@@ -1351,7 +1805,7 @@ export function generateRacingPaper(horses, { roundNumber = 1, recentFormById = 
     safeHorses.length
   );
 
-  // D. Trackman short comment per horse
+  // D. Friendly spotlight comment per horse
   const entries = baseEntries.map((e) => {
     const marks = {
       honshi: honshiMarks.get(e.horse.id) || '',
@@ -1359,37 +1813,42 @@ export function generateRacingPaper(horses, { roundNumber = 1, recentFormById = 
       ana: anaMarks.get(e.horse.id) || '',
     };
     const prev = e.pastRaces[0];
-    let comment = '流れひとつで上位食い込み十分。';
+    let comment = '展開ひとつでチャンス十分！';
     if (prev?.isLive && prev.rank === 1) {
-      comment = `前走(${prev.raceName})快勝の勢い本物！連勝期待。`;
+      comment = `前走(${prev.raceName})を見事優勝！勢いそのままに連勝を狙う。`;
+    } else if (e.profile?.comment) {
+      comment = e.profile.comment;
     } else if (marks.honshi === '◎') {
       comment = e.condition.score >= 1
-        ? '総合力一枚上。仕上がり抜群で軸に最適。'
-        : '地力と安定感はメンバー屈指。中心視。';
+        ? '総合力トップクラス！仕上がりも抜群で軸にピッタリ。'
+        : '安定感と実力はメンバー屈指。中心視したい一頭。';
     } else if (marks.tenkai === '◎') {
       comment = paceForecast.code === 'high'
-        ? 'ペース速くなり差し脚全開！逆転候補筆頭。'
-        : '絶好の展開利あり。しぶとく押し切り警戒。';
+        ? 'ペース速くなり差し脚全開！逆転候補の筆頭。'
+        : '流れがバッチリ合いそう！しぶとく押し切り警戒。';
     } else if (marks.ana === '◎') {
       comment = e.training.grade === 'S' || e.training.grade === 'A+'
-        ? '調教の動き光る一発候補！配当妙味あり。'
-        : '気配上昇で激走の予感。穴党イチオシ！';
+        ? '仕上がりの良さが光る一発候補！高配当に期待。'
+        : '気配がぐんと上昇中。あっと驚かせる激走に注意！';
     } else if (e.condition.tone === 'hot') {
-      comment = '絶好調ムードで気合満点。相手以上の一発注意。';
+      comment = '絶好調ムードで元気いっぱい。一発あっても不思議なし。';
     } else if (e.training.grade === 'S') {
-      comment = '抜群の追い切り時計。デキの良さなら負けない。';
+      comment = '抜群の仕上がり！力をフルに出せそう。';
     } else if (paceFitScore(e.horse.style) >= 0.65) {
-      comment = `${RUNNING_STYLES[e.horse.style].label}脚質がこの展開にピタリ。連下警戒。`;
+      comment = `${RUNNING_STYLES[e.horse.style].label}タイプがこの展開にピタリ。上位争い期待！`;
     } else if (e.condition.tone === 'cool') {
-      comment = '大きな上積みは微妙も、流れが向けば善戦可。';
+      comment = '少しマイペースも、流れが向けばしっかり戦える。';
     } else if (prev && prev.rank <= 2) {
-      comment = `近走安定して${prev.rank}着。ここも崩れにくい一頭。`;
+      comment = `近走安定して${prev.rank}着。ここも大きく崩れにくそう。`;
     }
 
     return {
       id: e.horse.id,
       gate: e.horse.gate,
       popularity: e.popularity,
+      profile: e.profile
+        ? { title: e.profile.title, g1Label: e.profile.g1Label, rating: e.profile.rating }
+        : null,
       condition: e.condition,
       training: e.training,
       pastRaces: e.pastRaces,
